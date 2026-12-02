@@ -14,7 +14,7 @@
     "envoy",
     "agent"
   ],
-  "author": "",
+  "author": "Adam Westland",
   "license": "MIT",
   "type": "module",
   "devDependencies": {
@@ -28,6 +28,7 @@
     "dist",
     "openclaw.plugin.json",
     "README.md",
+    "LICENSE",
     "templates",
     "assets"
   ],
@@ -46,5 +47,13 @@
       "openclawVersion": "2026.11.3",
       "pluginSdkVersion": "2026.11.3"
     }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/adamwestland/openclaw-envoy.git"
+  },
+  "homepage": "https://github.com/adamwestland/openclaw-envoy#readme",
+  "bugs": {
+    "url": "https://github.com/adamwestland/openclaw-envoy/issues"
   }
 }
