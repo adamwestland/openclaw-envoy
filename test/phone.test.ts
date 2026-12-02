@@ -81,6 +81,10 @@ describe("numberForms", () => {
 });
 
 describe("canonicalNumber and sameNumber", () => {
+  it("uses the shortest form as the key", () => {
+    expect(canonicalNumber("+5215512345678")).toBe("+525512345678");
+  });
+
   it("maps both forms of one number to the same key", () => {
     expect(canonicalNumber("+5215512345678")).toBe(canonicalNumber("+525512345678"));
     expect(sameNumber("+5215512345678", "+525512345678")).toBe(true);

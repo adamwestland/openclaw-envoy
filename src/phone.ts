@@ -85,9 +85,9 @@ export function numberForms(e164: string, rules: readonly NumberFormRule[] = DEF
   return [...forms];
 }
 
-/** One stable key for all forms of a number. */
+/** One stable key for all forms of a number: the shortest form (then the lowest, if two are the same length). */
 export function canonicalNumber(e164: string, rules: readonly NumberFormRule[] = DEFAULT_NUMBER_FORMS): string {
-  return numberForms(e164, rules).sort()[0]!;
+  return numberForms(e164, rules).sort((a, b) => a.length - b.length || a.localeCompare(b))[0]!;
 }
 
 export function sameNumber(a: string, b: string, rules: readonly NumberFormRule[] = DEFAULT_NUMBER_FORMS): boolean {
