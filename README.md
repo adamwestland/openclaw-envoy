@@ -162,6 +162,9 @@ npm test
 npm run build
 ```
 
+OpenClaw is not a build dependency. `src/openclaw-sdk.d.ts` declares the three SDK functions Envoy uses,
+and the host provides them at runtime.
+
 ## License
 
 MIT
