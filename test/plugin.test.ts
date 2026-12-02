@@ -1,0 +1,204 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { parseSettings, registerEnvoy, TOOL_NAMES, type PluginDeps } from "../src/plugin.js";
+
+const OWNER = "+14165550100";
+const BIZ = "+525512345678";
+
+function fakeApi(pluginConfig: Record<string, unknown> = { ownerNumbers: [OWNER] }) {
+  let config: any = {
+    agents: { entries: { main: {}, envoy: {} } },
+    channels: { whatsapp: { dmPolicy: "allowlist", allowFrom: [OWNER] } },
+    bindings: [],
+  };
+  const tools: { factory: any; opts: any }[] = [];
+  const hooks: Record<string, Function> = {};
+  const services: any[] = [];
+  const events: { text: string; opts: any }[] = [];
+  const heartbeats: any[] = [];
+  const writes: any[] = [];
+  const api: any = {
+    id: "envoy",
+    pluginConfig,
+    logger: { info() {}, warn() {}, error() {}, debug() {} },
+    runtime: {
+      config: {
+        current: () => structuredClone(config),
+        mutateConfigFile: async (params: any) => {
+          const draft = structuredClone(config);
+          const replaced = await params.mutate(draft, {});
+          config = replaced ?? draft;
+          writes.push(params.afterWrite);
+          return { result: undefined };
+        },
+      },
+      system: {
+        enqueueSystemEvent: (text: string, opts: any) => {
+          events.push({ text, opts });
+          return true;
+        },
+        requestHeartbeat: (opts: any) => heartbeats.push(opts),
+      },
+      state: { resolveStateDir: () => mkdtempSync(join(tmpdir(), "envoy-plugin-")) },
+    },
+    registerTool: (factory: any, opts: any) => tools.push({ factory, opts }),
+    on: (name: string, handler: Function) => {
+      hooks[name] = handler;
+    },
+    registerService: (service: any) => services.push(service),
+  };
+  return {
+    api,
+    tools,
+    hooks,
+    services,
+    events,
+    heartbeats,
+    writes,
+    get config() {
+      return config;
+    },
+  };
+}
+
+function fakeDeps(): PluginDeps & { sent: any[] } {
+  const sent: any[] = [];
+  return {
+    sent,
+    send: async (message) => {
+      sent.push(message);
+      return { ok: true };
+    },
+    mainSessionKey: () => "agent:main:main",
+  };
+}
+
+function tool(f: ReturnType<typeof fakeApi>, name: string, ctx: any = { agentId: "main", senderIsOwner: true }) {
+  const entry = f.tools.find((t) => t.opts.name === name)!;
+  return entry.factory(ctx);
+}
+
+const startParams = {
+  number: BIZ,
+  label: "lab tests",
+  mission: "research",
+  brief: "Ask whether they offer a full blood panel, the price, and if an appointment is needed.",
+  firstMessage: "Hola, tengo unas preguntas.",
+  approved: "Owner on WhatsApp, 2026-12-02 11:58: 'yes send it'",
+};
+
+async function ready(f: ReturnType<typeof fakeApi>) {
+  await f.services[0].start({ stateDir: "/unused", logger: f.api.logger });
+}
+
+describe("parseSettings", () => {
+  it("needs at least one owner number", () => {
+    expect(() => parseSettings({})).toThrow(/ownerNumbers/);
+  });
+
+  it("fills in defaults", () => {
+    const s = parseSettings({ ownerNumbers: ["+1 416 555 0100"] });
+    expect(s.owners).toEqual([OWNER]);
+    expect(s.helperAgentId).toBe("envoy");
+    expect(s.accountId).toBe("default");
+    expect(s.afterWrite).toBe("auto");
+    expect(s.allowedCountryCodes).toEqual([]);
+    expect(s.limits.maxOpenChats).toBe(5);
+  });
+
+  it("takes the operator's limits", () => {
+    const s = parseSettings({ ownerNumbers: [OWNER], maxOpenChats: 2, afterWrite: "restart", helperAgentId: "scout" });
+    expect(s.limits.maxOpenChats).toBe(2);
+    expect(s.afterWrite).toBe("restart");
+    expect(s.helperAgentId).toBe("scout");
+  });
+});
+
+describe("registerEnvoy", () => {
+  it("registers the four tools as optional, plus the hooks and the timer service", () => {
+    const f = fakeApi();
+    registerEnvoy(f.api, fakeDeps());
+    expect(f.tools.map((t) => t.opts.name).sort()).toEqual([...TOOL_NAMES].sort());
+    expect(f.tools.every((t) => t.opts.optional === true)).toBe(true);
+    expect(Object.keys(f.hooks).sort()).toEqual(
+      ["before_prompt_build", "gateway_start", "message_received", "message_sending", "message_sent"].sort(),
+    );
+    expect(f.services).toHaveLength(1);
+  });
+
+  it("never gives the tools to the helper agent", () => {
+    const f = fakeApi();
+    registerEnvoy(f.api, fakeDeps());
+    for (const name of TOOL_NAMES) expect(tool(f, name, { agentId: "envoy", senderIsOwner: true })).toBeNull();
+  });
+
+  it("registers tools that refuse to work when the config is missing owner numbers", async () => {
+    const f = fakeApi({});
+    registerEnvoy(f.api, fakeDeps());
+    await ready(f).catch(() => undefined);
+    const result = await tool(f, "envoy_status").execute("id", {});
+    expect(result.content[0].text).toMatch(/ownerNumbers/);
+  });
+
+  it("runs a whole chat: start, inbound, helper context, quiet wake, result, stop", async () => {
+    const f = fakeApi();
+    const deps = fakeDeps();
+    registerEnvoy(f.api, deps);
+    await ready(f);
+
+    const started = await tool(f, "envoy_start").execute("id", startParams);
+    expect(started.content[0].text).toMatch(/started/i);
+    expect(deps.sent).toEqual([{ channel: "whatsapp", accountId: "default", to: BIZ, text: startParams.firstMessage }]);
+    expect(f.config.channels.whatsapp.allowFrom).toContain(BIZ);
+
+    await f.hooks.message_received(
+      { from: "+5215512345678", content: "Sí, 900 pesos.", metadata: { senderE164: "+5215512345678" } },
+      { channelId: "whatsapp", accountId: "default" },
+    );
+
+    const prompt = await f.hooks.before_prompt_build(
+      { prompt: "x" },
+      { agentId: "envoy", channel: "whatsapp", senderId: "+5215512345678" },
+    );
+    expect(prompt.appendSystemContext).toContain("full blood panel");
+    expect(prompt.toolsAllow).toEqual([]);
+
+    expect(await f.hooks.before_prompt_build({ prompt: "x" }, { agentId: "main", channel: "whatsapp", senderId: OWNER })).toBeUndefined();
+
+    const result = await tool(f, "envoy_result").execute("id", { number: BIZ });
+    expect(result.content[0].text).toContain("Sí, 900 pesos.");
+
+    const stopped = await tool(f, "envoy_stop", { agentId: "main" }).execute("id", { number: BIZ });
+    expect(stopped.content[0].text).toMatch(/stopped/i);
+    expect(f.config.channels.whatsapp.allowFrom).toEqual([OWNER]);
+
+    const cancel = await f.hooks.message_sending({ to: BIZ, content: "late" }, { channelId: "whatsapp", sessionKey: "agent:main:main" });
+    expect(cancel).toEqual({ cancel: true, cancelReason: expect.stringMatching(/envoy/i) });
+  });
+
+  it("refuses envoy_start from a turn that is not the owner's", async () => {
+    const f = fakeApi();
+    registerEnvoy(f.api, fakeDeps());
+    await ready(f);
+    const result = await tool(f, "envoy_start", { agentId: "main", senderIsOwner: false }).execute("id", startParams);
+    expect(result.content[0].text).toMatch(/refused/i);
+    expect(f.config.channels.whatsapp.allowFrom).toEqual([OWNER]);
+  });
+
+  it("wakes the main session through a system event and a heartbeat", async () => {
+    const f = fakeApi();
+    const deps = fakeDeps();
+    registerEnvoy(f.api, deps);
+    await ready(f);
+    await tool(f, "envoy_start").execute("id", startParams);
+    await f.hooks.message_received({ from: BIZ, content: "Sí" }, { channelId: "whatsapp" });
+    // Run the timer as if 30 minutes passed.
+    const service = f.services[0];
+    await service.tickAt(new Date(Date.now() + 30 * 60_000));
+    expect(f.events[0]!.text).toContain("envoy_result");
+    expect(f.events[0]!.opts.sessionKey).toBe("agent:main:main");
+    expect(f.heartbeats[0]).toMatchObject({ intent: "immediate", sessionKey: "agent:main:main" });
+  });
+});

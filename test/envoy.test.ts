@@ -193,7 +193,7 @@ describe("send guard", () => {
 
   it("cancels any send to a closed chat's number, whoever sends it", async () => {
     await envoy.start(startArgs, OWNER_CALL);
-    await envoy.stop(BIZ, OWNER_CALL);
+    await envoy.stop(BIZ);
     expect(envoy.shouldCancelSend({ channel: "whatsapp", to: BIZ, sessionKey: "agent:main:main" })).toBe(true);
   });
 
@@ -203,10 +203,9 @@ describe("send guard", () => {
 });
 
 describe("stop", () => {
-  it("removes the route, keeps the transcript and refuses non-owners", async () => {
+  it("removes the route and keeps the transcript, from any main-agent turn (stopping only reduces access)", async () => {
     await envoy.start(startArgs, OWNER_CALL);
-    await expect(envoy.stop(BIZ, { senderIsOwner: false })).rejects.toThrow(/owner/i);
-    await envoy.stop(BIZ_OLD, OWNER_CALL);
+    await envoy.stop(BIZ_OLD);
     expect(host.config.channels.whatsapp.allowFrom).toEqual([OWNER]);
     expect(host.config.bindings).toEqual([]);
     expect(await envoy.result(BIZ)).toContain("closed");

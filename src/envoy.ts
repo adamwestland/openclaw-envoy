@@ -177,8 +177,8 @@ export class Envoy {
     return resultForOwner(chat);
   }
 
-  async stop(number: string, caller: Caller): Promise<Chat> {
-    this.requireOwner(caller);
+  /** Any main-agent turn may stop a chat: stopping only removes access, so it needs no owner check. */
+  async stop(number: string): Promise<Chat> {
     const chat = findChat(this.current(), normalizeNumber(number), { rules: this.rules });
     if (!chat) throw new Error(`No open envoy chat with ${number}.`);
     return this.close(chat.key, "stopped by owner");
