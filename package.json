@@ -28,6 +28,7 @@
     "dist",
     "openclaw.plugin.json",
     "README.md",
+    "templates",
     "assets"
   ],
   "peerDependencies": {

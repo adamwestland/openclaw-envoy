@@ -122,6 +122,7 @@ describe("registerEnvoy", () => {
     registerEnvoy(f.api, fakeDeps());
     expect(f.tools.map((t) => t.opts.name).sort()).toEqual([...TOOL_NAMES].sort());
     expect(f.tools.every((t) => t.opts.optional === true)).toBe(true);
+    expect(f.tools.every((t) => t.opts.workspaceAccess === false)).toBe(true);
     expect(Object.keys(f.hooks).sort()).toEqual(
       ["before_prompt_build", "gateway_start", "message_received", "message_sending", "message_sent"].sort(),
     );

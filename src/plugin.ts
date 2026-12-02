@@ -114,7 +114,7 @@ export function registerEnvoy(api: any, deps: PluginDeps): void {
           },
         };
       },
-      { name, optional: true },
+      { name, optional: true, workspaceAccess: false },
     );
   }
 
