@@ -29,7 +29,7 @@ export interface Host {
   mutateConfig(mutate: (cfg: any) => any, afterWrite: AfterWrite): Promise<void>;
   send(message: { channel: "whatsapp"; accountId: string; to: string; text: string }): Promise<{ ok: boolean; error?: string }>;
   /** Put a system event in the main agent's session and wake it. */
-  wake(text: string): void;
+  wake(text: string): void | Promise<void>;
   log: { info(msg: string): void; warn(msg: string): void };
 }
 
@@ -236,10 +236,10 @@ export class Envoy {
       if (!chat) continue;
       if (action.kind === "notify-quiet") {
         await this.update((s) => markNotified(s, chat.number, this.host.now()));
-        this.host.wake(quietNotice(chat));
+        await this.host.wake(quietNotice(chat));
       } else {
         await this.close(action.key, action.reason);
-        this.host.wake(closedNotice(chat, action.reason, this.limits));
+        await this.host.wake(closedNotice(chat, action.reason, this.limits));
       }
     }
   }
@@ -258,7 +258,7 @@ export class Envoy {
     for (const chat of openChats(this.current())) {
       if (!chat.forms.every(routed)) {
         await this.close(chat.key, "route missing at gateway start");
-        this.host.wake(`Envoy chat "${chat.label}" (${chat.number}) closed: its route was missing at gateway start.`);
+        await this.host.wake(`Envoy chat "${chat.label}" (${chat.number}) closed: its route was missing at gateway start.`);
       }
     }
     const missing = openChats(this.current()).flatMap((c) => c.forms.filter((f) => !allowFrom.includes(f)));

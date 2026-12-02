@@ -77,10 +77,26 @@ export function registerEnvoy(api: any, deps: PluginDeps): void {
       });
     },
     send: (message) => deps.send(message),
-    wake: (value) => {
+    wake: async (value) => {
       const sessionKey = deps.mainSessionKey();
-      api.runtime.system.enqueueSystemEvent(value, { sessionKey });
-      api.runtime.system.requestHeartbeat({ source: "other", intent: "immediate", reason: "envoy", sessionKey });
+      const agentId = /^agent:([^:]+):/.exec(sessionKey)?.[1] ?? "main";
+      const system = api.runtime.system;
+      // OpenClaw 2026.12.1 and later: enqueueSessionEvent starts a turn. enqueueSystemEvent only queues context.
+      if (typeof system.enqueueSessionEvent === "function") {
+        try {
+          const receipt = system.enqueueSessionEvent(value, { agentId, sessionKey });
+          const admission = await receipt.accepted;
+          if (admission?.ok) return;
+          api.logger.warn(`Envoy wake was not accepted (${admission?.error ?? "unknown"}); queued it instead.`);
+        } catch (error) {
+          api.logger.warn(`Envoy wake failed (${error instanceof Error ? error.message : String(error)}); queued it instead.`);
+        }
+        system.enqueueSystemEvent(value, { agentId, sessionKey });
+        return;
+      }
+      // Older OpenClaw: queue the event, then ask for an immediate heartbeat (same as `openclaw system event --mode now`).
+      system.enqueueSystemEvent(value, { agentId, sessionKey });
+      system.requestHeartbeat?.({ source: "other", intent: "immediate", reason: "envoy", agentId, sessionKey });
     },
     log: { info: (m) => api.logger.info(m), warn: (m) => api.logger.warn(m) },
   };

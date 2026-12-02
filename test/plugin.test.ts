@@ -93,6 +93,43 @@ async function ready(f: ReturnType<typeof fakeApi>) {
   await f.services[0].start({ stateDir: "/unused", logger: f.api.logger });
 }
 
+describe("waking the main agent on newer OpenClaw (2026.12.1 and later)", () => {
+  it("uses enqueueSessionEvent with the main agent id when the host has it, and no heartbeat call", async () => {
+    const f = fakeApi();
+    const sessionEvents: { text: string; opts: any }[] = [];
+    delete f.api.runtime.system.requestHeartbeat;
+    f.api.runtime.system.enqueueSessionEvent = (text: string, opts: any) => {
+      sessionEvents.push({ text, opts });
+      return { accepted: Promise.resolve({ ok: true }), settled: Promise.resolve({ status: "completed" }) };
+    };
+    registerEnvoy(f.api, fakeDeps());
+    await ready(f);
+    await tool(f, "envoy_start").execute("id", startParams);
+    await f.hooks.message_received({ from: BIZ, content: "Sí" }, { channelId: "whatsapp" });
+    await f.services[0].tickAt(new Date(Date.now() + 30 * 60_000));
+    expect(sessionEvents).toHaveLength(1);
+    expect(sessionEvents[0]!.text).toContain("envoy_result");
+    expect(sessionEvents[0]!.opts).toMatchObject({ agentId: "main", sessionKey: "agent:main:main" });
+    expect(f.events).toHaveLength(0);
+  });
+
+  it("falls back to a queued system event when the new call is refused", async () => {
+    const f = fakeApi();
+    delete f.api.runtime.system.requestHeartbeat;
+    f.api.runtime.system.enqueueSessionEvent = () => ({
+      accepted: Promise.resolve({ ok: false, error: "busy" }),
+      settled: Promise.resolve({ status: "cancelled" }),
+    });
+    registerEnvoy(f.api, fakeDeps());
+    await ready(f);
+    await tool(f, "envoy_start").execute("id", startParams);
+    await f.hooks.message_received({ from: BIZ, content: "Sí" }, { channelId: "whatsapp" });
+    await f.services[0].tickAt(new Date(Date.now() + 30 * 60_000));
+    expect(f.events).toHaveLength(1);
+    expect(f.events[0]!.opts).toMatchObject({ agentId: "main", sessionKey: "agent:main:main" });
+  });
+});
+
 describe("parseSettings", () => {
   it("needs at least one owner number", () => {
     expect(() => parseSettings({})).toThrow(/ownerNumbers/);
