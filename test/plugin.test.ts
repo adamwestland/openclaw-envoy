@@ -130,6 +130,42 @@ describe("waking the main agent on newer OpenClaw (2026.12.1 and later)", () => 
   });
 });
 
+describe("host self-check", () => {
+  it("refuses envoy_start and names the missing feature when the host cannot write config", async () => {
+    const f = fakeApi();
+    delete f.api.runtime.config.mutateConfigFile;
+    const warnings: string[] = [];
+    f.api.logger.warn = (m: string) => warnings.push(m);
+    const deps = fakeDeps();
+    registerEnvoy(f.api, deps);
+    await ready(f);
+    const result = await tool(f, "envoy_start").execute("id", startParams);
+    expect(result.content[0].text).toMatch(/runtime\.config\.mutateConfigFile/);
+    expect(deps.sent).toEqual([]);
+    expect(warnings.join("\n")).toMatch(/mutateConfigFile/);
+  });
+
+  it("refuses envoy_start when the host has no way to wake the main agent", async () => {
+    const f = fakeApi();
+    delete f.api.runtime.system.requestHeartbeat;
+    const result = await (async () => {
+      registerEnvoy(f.api, fakeDeps());
+      await ready(f);
+      return tool(f, "envoy_start").execute("id", startParams);
+    })();
+    expect(result.content[0].text).toMatch(/wake/i);
+  });
+
+  it("still lets envoy_stop and envoy_status work, so open chats can be closed", async () => {
+    const f = fakeApi();
+    delete f.api.runtime.system.requestHeartbeat;
+    registerEnvoy(f.api, fakeDeps());
+    await ready(f);
+    const result = await tool(f, "envoy_status").execute("id", {});
+    expect(result.content[0].text).toMatch(/no open envoy chats/i);
+  });
+});
+
 describe("parseSettings", () => {
   it("needs at least one owner number", () => {
     expect(() => parseSettings({})).toThrow(/ownerNumbers/);

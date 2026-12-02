@@ -43,7 +43,9 @@ the ninth digit). Envoy routes both forms, so a reply from either form arrives. 
 
 ## Requirements
 
-- OpenClaw 2026.11.3 or later.
+- OpenClaw 2026.9.37 or later. Tested end to end on 2026.11.3. Loads and registers on 2026.9.37 to 2026.12.1.
+  If your version lacks a feature Envoy needs, Envoy logs which one and turns off `envoy_start`.
+  Please report it as an issue with your OpenClaw version.
 - WhatsApp set up as a channel, with `dmPolicy` `allowlist` (recommended) or `pairing`.
 
 ## Setup

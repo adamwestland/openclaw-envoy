@@ -53,6 +53,20 @@ function errorText(error: unknown) {
   return text(message.startsWith("Refused") ? message : `Envoy error: ${message}`, { ok: false });
 }
 
+/** Features Envoy needs from the host. Returns the missing ones, in words a person can act on. */
+export function missingHostFeatures(api: any): string[] {
+  const missing: string[] = [];
+  const has = (value: unknown) => typeof value === "function";
+  if (!has(api?.runtime?.config?.mutateConfigFile)) missing.push("runtime.config.mutateConfigFile (config writes)");
+  if (!has(api?.runtime?.config?.current)) missing.push("runtime.config.current (config reads)");
+  if (!has(api?.runtime?.state?.resolveStateDir)) missing.push("runtime.state.resolveStateDir (state folder)");
+  if (!has(api?.on)) missing.push("api.on (typed hooks)");
+  const system = api?.runtime?.system;
+  const canWake = has(system?.enqueueSessionEvent) || (has(system?.enqueueSystemEvent) && has(system?.requestHeartbeat));
+  if (!canWake) missing.push("runtime.system.enqueueSessionEvent or enqueueSystemEvent + requestHeartbeat (wake the main agent)");
+  return missing;
+}
+
 export function registerEnvoy(api: any, deps: PluginDeps): void {
   let settings: Settings | undefined;
   let settingsError: string | undefined;
@@ -61,6 +75,11 @@ export function registerEnvoy(api: any, deps: PluginDeps): void {
   } catch (error) {
     settingsError = error instanceof Error ? error.message : String(error);
     api.logger.warn(settingsError);
+  }
+
+  const missing = missingHostFeatures(api);
+  if (missing.length > 0) {
+    api.logger.warn(`Envoy: this OpenClaw version lacks ${missing.join("; ")}. envoy_start is turned off. Please report it with your OpenClaw version.`);
   }
 
   let clockOverride: Date | undefined;
@@ -148,6 +167,9 @@ export function registerEnvoy(api: any, deps: PluginDeps): void {
       approved: Type.String({ description: "The owner's yes, quoted: who, where, when and the words." }),
     }),
     async (e, params, ctx) => {
+      if (missing.length > 0) {
+        throw new Error(`Refused: this OpenClaw version lacks ${missing.join("; ")}, so Envoy cannot run a chat safely.`);
+      }
       const chat = await e.start(params, { senderIsOwner: ctx.senderIsOwner, senderId: ctx.requesterSenderId });
       return text(
         `Envoy started for "${chat.label}" (${chat.number}). The first message was sent. You will get a system event when they reply and go quiet. Nothing to tell the owner yet.`,
