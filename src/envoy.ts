@@ -1,0 +1,283 @@
+/**
+ * Envoy core. Talks to OpenClaw only through the Host interface, so it can be tested with a fake host.
+ */
+import {
+  DEFAULT_LIMITS,
+  dueActions,
+  findChat,
+  markNotified,
+  openChats,
+  recordInbound,
+  recordOutbound,
+  startChat,
+  stopChat,
+  type Chat,
+  type EnvoyState,
+  type Limits,
+} from "./chats.js";
+import { closeChatInConfig, findConfigProblems, openChatInConfig, type ChatRoute } from "./config-edit.js";
+import { DEFAULT_NUMBER_FORMS, normalizeNumber, numberForms, sameNumber, type NumberFormRule } from "./phone.js";
+import type { StateStore } from "./store.js";
+import { closedNotice, helperContext, quietNotice, resultForOwner } from "./texts.js";
+
+export type AfterWrite = "auto" | "restart";
+
+export interface Host {
+  now(): Date;
+  readConfig(): any;
+  /** Run a pure edit on the live config. The host validates before it writes and throws on failure. */
+  mutateConfig(mutate: (cfg: any) => any, afterWrite: AfterWrite): Promise<void>;
+  send(message: { channel: "whatsapp"; accountId: string; to: string; text: string }): Promise<{ ok: boolean; error?: string }>;
+  /** Put a system event in the main agent's session and wake it. */
+  wake(text: string): void;
+  log: { info(msg: string): void; warn(msg: string): void };
+}
+
+export type Settings = {
+  owners: string[];
+  helperAgentId: string;
+  accountId: string;
+  limits: Limits;
+  afterWrite: AfterWrite;
+  allowedCountryCodes: string[];
+  numberForms?: NumberFormRule[];
+};
+
+/** Who is calling a tool, as OpenClaw reports it. Never taken from tool arguments. */
+export type Caller = { senderIsOwner?: boolean; senderId?: string };
+
+export type StartArgs = {
+  number: string;
+  label: string;
+  mission: string;
+  brief: string;
+  firstMessage: string;
+  approved: string;
+};
+
+const CHANNEL = "whatsapp" as const;
+
+export class Envoy {
+  private state: EnvoyState | undefined;
+  /** First-message texts sent by Envoy itself, so their echo in message_sent is not counted as a helper reply. */
+  private pendingEcho = new Map<string, string[]>();
+
+  constructor(
+    private readonly host: Host,
+    private readonly store: StateStore,
+    private readonly settings: Settings,
+  ) {}
+
+  private get rules(): readonly NumberFormRule[] {
+    return [...DEFAULT_NUMBER_FORMS, ...(this.settings.numberForms ?? [])];
+  }
+
+  private get limits(): Limits {
+    return { ...DEFAULT_LIMITS, ...this.settings.limits };
+  }
+
+  async init(): Promise<void> {
+    this.state = await this.store.load();
+  }
+
+  private current(): EnvoyState {
+    if (!this.state) throw new Error("Envoy is not ready yet.");
+    return this.state;
+  }
+
+  private async update(change: (s: EnvoyState) => EnvoyState): Promise<EnvoyState> {
+    this.state = await this.store.update(change);
+    return this.state;
+  }
+
+  private requireOwner(caller: Caller): void {
+    if (caller.senderIsOwner === true) return;
+    if (caller.senderId && this.settings.owners.some((o) => sameNumber(o, safeNumber(caller.senderId!) ?? "", this.rules))) {
+      return;
+    }
+    throw new Error("Refused: only the owner can start or stop an envoy, and this turn is not from the owner.");
+  }
+
+  private route(chat: Pick<Chat, "forms" | "accountId">): ChatRoute {
+    return { channel: CHANNEL, accountId: chat.accountId, agentId: this.settings.helperAgentId, forms: chat.forms };
+  }
+
+  private editOptions() {
+    return { owners: this.settings.owners, numberForms: this.rules, helperAgentId: this.settings.helperAgentId };
+  }
+
+  private openRoutes(state: EnvoyState): ChatRoute[] {
+    return openChats(state).map((c) => this.route(c));
+  }
+
+  /** Apply a config edit, refusing any result that fails the safety check. */
+  private async writeConfig(edit: (cfg: any) => any, routesAfter: ChatRoute[]): Promise<void> {
+    await this.host.mutateConfig((cfg) => {
+      const next = edit(cfg);
+      const problems = findConfigProblems(next, routesAfter, this.editOptions());
+      if (problems.length > 0) throw new Error(`Refused by the Envoy safety check: ${problems.join(" ")}`);
+      return next;
+    }, this.settings.afterWrite);
+  }
+
+  async start(args: StartArgs, caller: Caller): Promise<Chat> {
+    this.requireOwner(caller);
+    const number = normalizeNumber(args.number, { allowedCountryCodes: this.settings.allowedCountryCodes });
+    const forms = numberForms(number, this.rules);
+    if (this.settings.owners.some((o) => forms.some((f) => sameNumber(o, f, this.rules)))) {
+      throw new Error(`Refused: ${number} is an owner number.`);
+    }
+
+    // Check every rule before touching the config.
+    const planned = startChat(
+      this.current(),
+      { ...args, number, forms, channel: CHANNEL, accountId: this.settings.accountId },
+      this.limits,
+      this.host.now(),
+      this.rules,
+    );
+    const route = this.route(planned.chat);
+    await this.writeConfig((cfg) => openChatInConfig(cfg, route, this.editOptions()), [
+      ...this.openRoutes(this.current()),
+      route,
+    ]);
+    await this.update(() => planned.state);
+
+    // A stop between the write and the send must win: check the state again before sending.
+    if (!findChat(this.current(), number, { rules: this.rules })) throw new Error("The chat was stopped before the first message.");
+    this.expectEcho(planned.chat.key, planned.chat.firstMessage);
+    const sent = await this.host.send({ channel: CHANNEL, accountId: this.settings.accountId, to: number, text: planned.chat.firstMessage });
+    if (!sent.ok) {
+      await this.close(planned.chat.key, "first-send-failed");
+      throw new Error(`The first message was not sent (${sent.error ?? "unknown error"}). The route was removed.`);
+    }
+    await this.update((s) => recordOutbound(s, number, planned.chat.firstMessage, this.host.now(), { first: true }));
+    return findChat(this.current(), number, { rules: this.rules })!;
+  }
+
+  private expectEcho(key: string, text: string) {
+    this.pendingEcho.set(key, [...(this.pendingEcho.get(key) ?? []), text]);
+  }
+
+  private consumeEcho(key: string, text: string): boolean {
+    const list = this.pendingEcho.get(key) ?? [];
+    const i = list.indexOf(text);
+    if (i < 0) return false;
+    list.splice(i, 1);
+    return true;
+  }
+
+  async status(): Promise<{ open: Chat[] }> {
+    return { open: openChats(this.current()) };
+  }
+
+  async result(number: string): Promise<string> {
+    const chat = findChat(this.current(), normalizeNumber(number), { includeClosed: true, rules: this.rules });
+    if (!chat) throw new Error(`No envoy chat with ${number}.`);
+    return resultForOwner(chat);
+  }
+
+  async stop(number: string, caller: Caller): Promise<Chat> {
+    this.requireOwner(caller);
+    const chat = findChat(this.current(), normalizeNumber(number), { rules: this.rules });
+    if (!chat) throw new Error(`No open envoy chat with ${number}.`);
+    return this.close(chat.key, "stopped by owner");
+  }
+
+  /** Close in the state first (so sends are cancelled at once), then remove the route. */
+  private async close(key: string, reason: string): Promise<Chat> {
+    const chat = this.current().chats[key]!;
+    await this.update((s) => stopChat(s, key, reason, this.host.now()));
+    const route = this.route(chat);
+    await this.writeConfig((cfg) => closeChatInConfig(cfg, route, this.editOptions()), this.openRoutes(this.current()));
+    return this.current().chats[key]!;
+  }
+
+  async onInbound(event: { channel: string; from: string; text: string }): Promise<void> {
+    if (event.channel !== CHANNEL) return;
+    const from = safeNumber(event.from);
+    if (!from || !findChat(this.current(), from, { rules: this.rules })) return;
+    await this.update((s) => recordInbound(s, from, event.text, this.host.now()));
+  }
+
+  async onOutboundSent(event: { channel: string; to: string; text: string; success: boolean }): Promise<void> {
+    if (event.channel !== CHANNEL || !event.success) return;
+    const to = safeNumber(event.to);
+    const chat = to ? findChat(this.current(), to, { rules: this.rules }) : undefined;
+    if (!to || !chat) return;
+    if (this.consumeEcho(chat.key, event.text)) return;
+    await this.update((s) => recordOutbound(s, to, event.text, this.host.now()));
+  }
+
+  /** System context for the helper agent's turn, or undefined for any other agent. */
+  helperContextFor(ctx: { agentId?: string; channel?: string; senderId?: string }): string | undefined {
+    if (ctx.agentId !== this.settings.helperAgentId) return undefined;
+    const sender = ctx.senderId ? safeNumber(ctx.senderId) : undefined;
+    const chat = ctx.channel === CHANNEL && sender ? findChat(this.current(), sender, { rules: this.rules }) : undefined;
+    if (!chat) return "This conversation has no open Envoy chat. Reply exactly NO_REPLY and do nothing else.";
+    return helperContext(chat);
+  }
+
+  /** True when a send must be blocked: the helper writing to a number with no open chat, or anyone writing to a closed chat. */
+  shouldCancelSend(event: { channel: string; to: string; sessionKey?: string }): boolean {
+    if (event.channel !== CHANNEL) return false;
+    const to = safeNumber(event.to);
+    if (!to) return false;
+    const open = findChat(this.current(), to, { rules: this.rules });
+    if (open) return false;
+    const isHelper = (event.sessionKey ?? "").startsWith(`agent:${this.settings.helperAgentId}:`);
+    if (isHelper) return true;
+    return Boolean(findChat(this.current(), to, { includeClosed: true, rules: this.rules }));
+  }
+
+  async tick(): Promise<void> {
+    for (const action of dueActions(this.current(), this.limits, this.host.now())) {
+      const chat = this.current().chats[action.key];
+      if (!chat) continue;
+      if (action.kind === "notify-quiet") {
+        await this.update((s) => markNotified(s, chat.number, this.host.now()));
+        this.host.wake(quietNotice(chat));
+      } else {
+        await this.close(action.key, action.reason);
+        this.host.wake(closedNotice(chat, action.reason, this.limits));
+      }
+    }
+  }
+
+  /**
+   * At gateway start: some hosts rewrite allowFrom at boot. Put back missing entries for open chats
+   * whose route survived. A chat whose route is gone is closed, never admitted without a route.
+   */
+  async reconcile(): Promise<void> {
+    const cfg = this.host.readConfig();
+    const bindings: any[] = Array.isArray(cfg.bindings) ? cfg.bindings : [];
+    const allowFrom: string[] = cfg.channels?.[CHANNEL]?.allowFrom ?? [];
+    const routed = (n: string) =>
+      bindings.some((b) => b?.agentId === this.settings.helperAgentId && b?.match?.channel === CHANNEL && b?.match?.peer?.id === n);
+
+    for (const chat of openChats(this.current())) {
+      if (!chat.forms.every(routed)) {
+        await this.close(chat.key, "route missing at gateway start");
+        this.host.wake(`Envoy chat "${chat.label}" (${chat.number}) closed: its route was missing at gateway start.`);
+      }
+    }
+    const missing = openChats(this.current()).flatMap((c) => c.forms.filter((f) => !allowFrom.includes(f)));
+    if (missing.length === 0) return;
+    await this.writeConfig((c) => {
+      const next = structuredClone(c);
+      next.channels ??= {};
+      next.channels[CHANNEL] ??= {};
+      next.channels[CHANNEL].allowFrom = [...(next.channels[CHANNEL].allowFrom ?? []), ...missing.filter((m) => !(next.channels[CHANNEL].allowFrom ?? []).includes(m))];
+      return next;
+    }, this.openRoutes(this.current()));
+    this.host.log.info(`Envoy put back ${missing.length} allowFrom entries for open chats.`);
+  }
+}
+
+function safeNumber(value: string): string | undefined {
+  try {
+    return normalizeNumber(value);
+  } catch {
+    return undefined;
+  }
+}
