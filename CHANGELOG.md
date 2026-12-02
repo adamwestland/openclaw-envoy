@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.3 (2026-12-02)
+
+- Fix: Envoy only adds a business to an allowlist that admits exactly one WhatsApp account. A default-account
+  chat needs every other account to have its own `allowFrom`, and a chat on another account needs that account
+  to have its own `allowFrom` already. Otherwise `envoy_start` refuses, and at gateway start an affected chat is
+  closed instead of re-admitted (ClawScan MCP07: shared admission across accounts).
+- Fix: opening a chat on an account with no allowlist of its own no longer creates one that would replace the
+  list it inherits.
+
 ## 0.2.2 (2026-12-02)
 
 - Fix: messages, envoy replies, the brief and the send guard match a chat only on its own WhatsApp account.

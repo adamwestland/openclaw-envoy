@@ -40,7 +40,9 @@ function channelSection(cfg: AnyConfig, route: ChatRoute): AnyConfig {
 /** The allowlist for the route's account. The default account uses the channel-level list. */
 function allowFromHolder(cfg: AnyConfig, route: ChatRoute): AnyConfig {
   const section = channelSection(cfg, route);
-  if (route.accountId === "default") return section;
+  if (route.accountId === "default") {
+    return Array.isArray(section.accounts?.default?.allowFrom) ? section.accounts.default : section;
+  }
   section.accounts ??= {};
   section.accounts[route.accountId] ??= {};
   return section.accounts[route.accountId];
@@ -78,9 +80,37 @@ function helperBinding(route: ChatRoute, number: string): AnyConfig {
 
 /** The allowlist that admits senders for this route's account (read only). */
 export function allowFromFor(cfg: AnyConfig, route: ChatRoute): string[] {
+  const holder = allowFromHolder(clone(cfg ?? {}), route);
+  return Array.isArray(holder.allowFrom) ? holder.allowFrom : [];
+}
+
+/**
+ * WhatsApp gives each extra account the channel-wide settings (and the default account's shared settings)
+ * unless the account sets its own. So an allowlist Envoy writes must admit exactly one account:
+ * - a default-account chat needs every other account to have its own allowFrom;
+ * - a chat on another account needs that account to have its own allowFrom already (Envoy never creates one,
+ *   which would replace the list it inherits and lock out the owner's contacts).
+ * Returns the problem in words, or undefined when the allowlist is the route's own.
+ */
+export function sharedAdmissionProblem(cfg: AnyConfig, route: ChatRoute): string | undefined {
   const section = cfg?.channels?.[route.channel] ?? {};
-  const list = route.accountId === "default" ? section.allowFrom : section.accounts?.[route.accountId]?.allowFrom;
-  return Array.isArray(list) ? list : [];
+  const accounts: AnyConfig = section.accounts && typeof section.accounts === "object" ? section.accounts : {};
+  if (section.defaultAccount && section.defaultAccount !== "default") {
+    return `WhatsApp defaultAccount is "${section.defaultAccount}". Envoy supports the account named "default" or an account with its own allowFrom.`;
+  }
+  if (route.accountId === "default") {
+    for (const other of Object.keys(accounts)) {
+      if (other === "default") continue;
+      if (!Array.isArray(accounts[other]?.allowFrom)) {
+        return `WhatsApp account "${other}" has no own allowFrom, so it would also admit numbers added for the default account. Give "${other}" its own allowFrom first.`;
+      }
+    }
+    return undefined;
+  }
+  if (!Array.isArray(accounts[route.accountId]?.allowFrom)) {
+    return `WhatsApp account "${route.accountId}" has no own allowFrom. Give it its own allowFrom first, so Envoy never replaces the list it inherits.`;
+  }
+  return undefined;
 }
 
 /** True when the first route for this number is the helper route on the route's own account. */
@@ -113,6 +143,8 @@ export function openChatInConfig(input: AnyConfig, route: ChatRoute, options: Ed
   for (const number of route.forms) {
     if (isOwner(number, options)) throw new Error(`Refused: ${number} is an owner number.`);
   }
+  const shared = sharedAdmissionProblem(cfg, route);
+  if (shared) throw new Error(`Refused: ${shared}`);
 
   const holder = allowFromHolder(cfg, route);
   const allowFrom: string[] = Array.isArray(holder.allowFrom) ? holder.allowFrom : [];
@@ -169,6 +201,8 @@ export function findConfigProblems(
     problems.push(`Helper agent "${options.helperAgentId}" does not exist.`);
   }
   for (const route of openRoutes) {
+    const shared = sharedAdmissionProblem(cfg, route);
+    if (shared) problems.push(shared);
     const holder = allowFromHolder(clone(cfg), route);
     const allowFrom: string[] = Array.isArray(holder.allowFrom) ? holder.allowFrom : [];
     for (const number of route.forms) {

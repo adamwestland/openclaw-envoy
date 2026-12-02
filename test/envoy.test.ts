@@ -305,6 +305,7 @@ describe("dashboard view", () => {
 
 describe("second WhatsApp account (ClawScan MCP07, reconcile)", () => {
   async function workEnvoy() {
+    host.config.channels.whatsapp.accounts = { work: { allowFrom: [] } };
     const e = new Envoy(host, new StateStore(mkdtempSync(join(tmpdir(), "envoy-"))), { ...settings, accountId: "work" });
     await e.init();
     return e;
@@ -411,8 +412,28 @@ describe("account-aware message hooks (ClawScan: cross-account transcript)", () 
     const work = new Envoy(host, new StateStore(mkdtempSync(join(tmpdir(), "envoy-"))), { ...settings, accountId: "work" });
     await work.init();
     host.config.channels.whatsapp.allowFrom = [OWNER];
+    host.config.channels.whatsapp.accounts = { work: { allowFrom: [] } };
     await work.start({ ...startArgs, number: "+447700900123" }, OWNER_CALL);
     await work.onInbound({ channel: "whatsapp", from: "+447700900123", text: "ambiguous" });
     expect(await work.result("+447700900123")).not.toContain("ambiguous");
+  });
+});
+
+describe("fail closed when accounts share an allowlist", () => {
+  it("refuses to start and changes nothing when another account inherits the channel-wide allowlist", async () => {
+    host.config.channels.whatsapp.accounts = { work: {} };
+    const before = structuredClone(host.config);
+    await expect(envoy.start(startArgs, OWNER_CALL)).rejects.toThrow(/"work"/);
+    expect(host.config).toEqual(before);
+    expect(host.sent).toEqual([]);
+  });
+
+  it("at gateway start, closes an open chat instead of re-admitting it when another account now inherits", async () => {
+    await envoy.start(startArgs, OWNER_CALL);
+    host.config.channels.whatsapp.allowFrom = [OWNER];
+    host.config.channels.whatsapp.accounts = { work: {} };
+    await envoy.reconcile();
+    expect((await envoy.status()).open).toEqual([]);
+    expect(host.config.channels.whatsapp.allowFrom).toEqual([OWNER]);
   });
 });

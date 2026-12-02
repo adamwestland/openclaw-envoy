@@ -169,8 +169,54 @@ describe("findConfigProblems", () => {
 describe("second account safety check", () => {
   it("reports an envoy number on the channel-wide list when its chat is on another account", () => {
     const route: ChatRoute = { channel: "whatsapp", accountId: "work", agentId: "envoy", forms: ["+447700900123"] };
-    const cfg = openChatInConfig(baseConfig(), route, { owners: [OWNER] });
+    const base = baseConfig();
+    base.channels.whatsapp.accounts = { work: { allowFrom: [] } };
+    const cfg = openChatInConfig(base, route, { owners: [OWNER] });
     cfg.channels.whatsapp.allowFrom.push("+447700900123");
     expect(findConfigProblems(cfg, [route], { owners: [OWNER], helperAgentId: "envoy" }).join("\n")).toMatch(/channel-wide/);
+  });
+});
+
+describe("one allowlist, one account (ClawScan 0.2.2: shared admission across accounts)", () => {
+  const def: ChatRoute = { channel: "whatsapp", accountId: "default", agentId: "envoy", forms: ["+447700900123"] };
+  const work: ChatRoute = { channel: "whatsapp", accountId: "work", agentId: "envoy", forms: ["+447700900123"] };
+
+  it("refuses a default-account chat when another account would inherit the channel-wide allowlist", () => {
+    const cfg = baseConfig();
+    cfg.channels.whatsapp.accounts = { work: { name: "Work" } };
+    expect(() => openChatInConfig(cfg, def, { owners: [OWNER] })).toThrow(/"work".*own allowFrom/);
+  });
+
+  it("refuses a default-account chat when the default account's shared settings carry the allowlist", () => {
+    const cfg = baseConfig();
+    cfg.channels.whatsapp.accounts = { default: { allowFrom: [OWNER] }, work: {} };
+    expect(() => openChatInConfig(cfg, def, { owners: [OWNER] })).toThrow(/"work"/);
+  });
+
+  it("allows a default-account chat when every other account has its own allowFrom", () => {
+    const cfg = baseConfig();
+    cfg.channels.whatsapp.accounts = { work: { allowFrom: [OWNER] } };
+    const next = openChatInConfig(cfg, def, { owners: [OWNER] });
+    expect(next.channels.whatsapp.accounts.work.allowFrom).toEqual([OWNER]);
+  });
+
+  it("refuses a chat on a second account that has no allowFrom of its own (it would lock out the owner's contacts)", () => {
+    const cfg = baseConfig();
+    cfg.channels.whatsapp.accounts = { work: {} };
+    expect(() => openChatInConfig(cfg, work, { owners: [OWNER] })).toThrow(/"work".*own allowFrom/);
+  });
+
+  it("allows a chat on a second account with its own allowFrom, and adds to that list only", () => {
+    const cfg = baseConfig();
+    cfg.channels.whatsapp.accounts = { work: { allowFrom: [OWNER] } };
+    const next = openChatInConfig(cfg, work, { owners: [OWNER] });
+    expect(next.channels.whatsapp.accounts.work.allowFrom).toEqual([OWNER, "+447700900123"]);
+    expect(next.channels.whatsapp.allowFrom).toEqual(baseConfig().channels.whatsapp.allowFrom);
+  });
+
+  it("safety check reports an open default-account chat once another account starts inheriting", () => {
+    let cfg = openChatInConfig(baseConfig(), def, { owners: [OWNER] });
+    cfg.channels.whatsapp.accounts = { work: {} };
+    expect(findConfigProblems(cfg, [def], { owners: [OWNER], helperAgentId: "envoy" }).join("\n")).toMatch(/"work"/);
   });
 });

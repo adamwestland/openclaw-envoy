@@ -22,6 +22,7 @@ import {
   findConfigProblems,
   hasHelperRoute,
   openChatInConfig,
+  sharedAdmissionProblem,
   type ChatRoute,
 } from "./config-edit.js";
 import { DEFAULT_NUMBER_FORMS, normalizeNumber, numberForms, sameNumber, type NumberFormRule } from "./phone.js";
@@ -251,7 +252,8 @@ export class Envoy {
     const chat = this.current().chats[key]!;
     await this.update((s) => stopChat(s, key, reason, this.host.now(), this.limits));
     const route = this.route(chat);
-    await this.writeConfig((cfg) => closeChatInConfig(cfg, route, this.editOptions()), this.openRoutes(this.current()));
+    // Removal only: it can never admit anyone, so it must not be blocked by a problem in another chat's routing.
+    await this.host.mutateConfig((cfg) => closeChatInConfig(cfg, route, this.editOptions()), this.settings.afterWrite);
     return this.current().chats[key]!;
   }
 
@@ -326,6 +328,12 @@ export class Envoy {
     const cfg = this.host.readConfig();
     for (const chat of openChats(this.current())) {
       const route = this.route(chat);
+      const shared = sharedAdmissionProblem(cfg, route);
+      if (shared) {
+        await this.close(chat.key, "allowlist shared with another account");
+        await this.host.wake(`Envoy chat "${chat.label}" (${chat.number}) closed at gateway start: ${shared}`);
+        continue;
+      }
       if (!chat.forms.every((n) => hasHelperRoute(cfg, route, n))) {
         await this.close(chat.key, "route missing at gateway start");
         await this.host.wake(`Envoy chat "${chat.label}" (${chat.number}) closed: its route was missing at gateway start.`);
