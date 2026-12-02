@@ -1,0 +1,14 @@
+name: Idea or new mission
+description: Suggest a feature or a new mission type.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Envoy to do?
+    validations:
+      required: true
+  - type: textarea
+    id: rules
+    attributes:
+      label: For a new mission, what may the envoy share and agree to, and what may it not?

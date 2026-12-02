@@ -29,7 +29,9 @@
     "README.md",
     "LICENSE",
     "templates",
-    "assets"
+    "assets",
+    "CHANGELOG.md",
+    "SECURITY.md"
   ],
   "peerDependencies": {
     "openclaw": ">=2026.9.37"
@@ -59,5 +61,8 @@
     "openclaw": {
       "optional": true
     }
+  },
+  "engines": {
+    "node": ">=24.16"
   }
 }
