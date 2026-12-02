@@ -13,7 +13,7 @@ Include:
 - what an attacker can do, and the steps to reproduce it
 - your config, with phone numbers and tokens removed
 
-I will reply within 7 days.
+This is a personal project, so a reply may take a while.
 
 ## What counts
 
