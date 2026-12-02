@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.2 (2026-12-02)
+
+- Fix: messages, envoy replies, the brief and the send guard match a chat only on its own WhatsApp account.
+  An event with no account counts as the default account (ClawScan finding: cross-account transcript).
+- Fix: transcripts are bounded. Stored messages are cut at 4,000 characters, a chat closes at 200 messages,
+  after 72 quiet hours (even after they replied) or after 14 days, and only the last 50 closed chats are kept.
+  All limits are settings (ClawScan MCP05).
+
 ## 0.2.1 (2026-12-02)
 
 - Fix: each chat is admitted and routed only on its own WhatsApp account. Gateway start no longer puts

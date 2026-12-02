@@ -71,3 +71,11 @@ describe("notices to the main agent", () => {
     expect(closedNotice(chatWith(), "reply-cap", DEFAULT_LIMITS)).toMatch(/15 replies/i);
   });
 });
+
+describe("closed notices for the new limits", () => {
+  it("names each reason in words", () => {
+    expect(closedNotice(chatWith(), "message-cap", DEFAULT_LIMITS)).toMatch(/200 messages/);
+    expect(closedNotice(chatWith(), "idle", DEFAULT_LIMITS)).toMatch(/quiet for 72 hours/);
+    expect(closedNotice(chatWith(), "max-age", DEFAULT_LIMITS)).toMatch(/14 days/);
+  });
+});

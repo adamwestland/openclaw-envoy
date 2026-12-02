@@ -109,6 +109,36 @@
         "minimum": 1,
         "default": 40
       },
+      "maxMessageChars": {
+        "type": "integer",
+        "minimum": 1,
+        "default": 4000,
+        "description": "A stored message is cut to this many characters."
+      },
+      "maxMessagesPerChat": {
+        "type": "integer",
+        "minimum": 1,
+        "default": 200,
+        "description": "A chat closes when it reaches this many messages."
+      },
+      "idleHours": {
+        "type": "integer",
+        "minimum": 1,
+        "default": 72,
+        "description": "Close a chat after this many quiet hours, even after they replied."
+      },
+      "maxChatDays": {
+        "type": "integer",
+        "minimum": 1,
+        "default": 14,
+        "description": "Close a chat this many days after it starts."
+      },
+      "maxClosedChats": {
+        "type": "integer",
+        "minimum": 1,
+        "default": 50,
+        "description": "Closed chats kept for envoy_result and the dashboard."
+      },
       "numberForms": {
         "type": "array",
         "default": [],

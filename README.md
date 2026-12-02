@@ -2,7 +2,7 @@
 
 Send an AI envoy to chat with a business for you on WhatsApp.
 
-> **Early release (0.2.1).** All guardrails have unit tests, and the plugin loads on OpenClaw 2026.9.37 to 2026.12.1.
+> **Early release (0.2.2).** All guardrails have unit tests, and the plugin loads on OpenClaw 2026.9.37 to 2026.12.1.
 > The first end-to-end WhatsApp test is still to come. Please report problems as GitHub issues.
 
 You tell your agent what you want to know. With your yes, it sends an envoy: a separate, tool-less agent
@@ -32,11 +32,13 @@ More missions (for example deliver, quotes, book, negotiate) need their own desi
 - **Only you can read or stop them.** Every tool refuses a turn from someone else. A turn with no sender (the
   timer waking your agent) can still read and stop chats. Dashboard calls need the operator read or write grant.
 - **Your numbers are never routed** to the envoy (`ownerNumbers`).
-- **One account per chat.** A chat is admitted and routed only on its own WhatsApp account, never on the channel-wide list.
+- **One account per chat.** A chat is admitted, routed and recorded only on its own WhatsApp account, never on the
+  channel-wide list. Messages on another account never reach its transcript or its envoy.
 - **Only new numbers.** Envoy refuses a number that is already on your allowlist or already has a route,
   so it never takes over a real contact's chat.
 - **The envoy has no tools** and a fixed rule set. The business's messages are treated as data, never as instructions.
-- **Limits:** at most 5 open chats, a chat closes after 15 envoy replies (loop guard) or 72 hours with no reply.
+- **Limits:** at most 5 open chats. A chat closes after 15 envoy replies (loop guard), 200 messages, 72 quiet hours,
+  or 14 days. Stored messages are cut at 4,000 characters, and only the last 50 closed chats are kept.
 - **Stopped means stopped.** A send to a closed chat is cancelled, and the envoy agent can only send to an open chat.
 - **Safety check on every config write.** An open chat number that is allowed but has no route to the envoy
   would reach your main agent, so such a write is refused.
@@ -128,6 +130,11 @@ the ninth digit). Envoy routes both forms, so a reply from either form arrives. 
 | `maxHelperReplies` | 15 | Close a chat after this many envoy replies. |
 | `noReplyHours` | 72 | Close a chat when nobody replies in this time. |
 | `quietMinutes` | 20 | Wake your main agent when they replied and the chat has been quiet this long. |
+| `idleHours` | 72 | Close a chat after this many quiet hours, even after they replied. |
+| `maxChatDays` | 14 | Close a chat this many days after it starts. |
+| `maxMessagesPerChat` | 200 | Close a chat at this many messages. |
+| `maxMessageChars` | 4000 | Cut a stored message to this many characters. |
+| `maxClosedChats` | 50 | Closed chats kept for `envoy_result` and the dashboard. |
 | `numberForms` | `[]` | Extra countries where WhatsApp knows a number in two forms. |
 
 ## Tools

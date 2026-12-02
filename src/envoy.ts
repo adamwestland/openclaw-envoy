@@ -187,7 +187,7 @@ export class Envoy {
       await this.close(planned.chat.key, "first-send-failed");
       throw new Error(`The first message was not sent (${sent.error ?? "unknown error"}). The route was removed.`);
     }
-    await this.update((s) => recordOutbound(s, number, planned.chat.firstMessage, this.host.now(), { first: true }));
+    await this.update((s) => recordOutbound(s, number, planned.chat.firstMessage, this.host.now(), { first: true }, this.limits));
     return findChat(this.current(), number, { rules: this.rules })!;
   }
 
@@ -249,47 +249,59 @@ export class Envoy {
   /** Close in the state first (so sends are cancelled at once), then remove the route. */
   private async close(key: string, reason: string): Promise<Chat> {
     const chat = this.current().chats[key]!;
-    await this.update((s) => stopChat(s, key, reason, this.host.now()));
+    await this.update((s) => stopChat(s, key, reason, this.host.now(), this.limits));
     const route = this.route(chat);
     await this.writeConfig((cfg) => closeChatInConfig(cfg, route, this.editOptions()), this.openRoutes(this.current()));
     return this.current().chats[key]!;
   }
 
-  async onInbound(event: { channel: string; from: string; text: string }): Promise<void> {
-    if (event.channel !== CHANNEL) return;
-    const from = safeNumber(event.from);
-    if (!from || !findChat(this.current(), from, { rules: this.rules })) return;
-    await this.update((s) => recordInbound(s, from, event.text, this.host.now()));
+  /** The account an event belongs to. OpenClaw omits it for single-account setups, which means "default". */
+  private eventAccount(accountId: string | undefined): string {
+    return accountId && accountId.trim() ? accountId : "default";
   }
 
-  async onOutboundSent(event: { channel: string; to: string; text: string; success: boolean }): Promise<void> {
+  /** The open chat for this number on this account, or undefined. */
+  private chatOn(number: string, accountId: string | undefined, includeClosed = false): Chat | undefined {
+    return findChat(this.current(), number, { rules: this.rules, accountId: this.eventAccount(accountId), includeClosed });
+  }
+
+  async onInbound(event: { channel: string; accountId?: string; from: string; text: string }): Promise<void> {
+    if (event.channel !== CHANNEL) return;
+    const from = safeNumber(event.from);
+    if (!from || !this.chatOn(from, event.accountId)) return;
+    await this.update((s) => recordInbound(s, from, event.text, this.host.now(), this.limits));
+  }
+
+  async onOutboundSent(event: { channel: string; accountId?: string; to: string; text: string; success: boolean }): Promise<void> {
     if (event.channel !== CHANNEL || !event.success) return;
     const to = safeNumber(event.to);
-    const chat = to ? findChat(this.current(), to, { rules: this.rules }) : undefined;
+    const chat = to ? this.chatOn(to, event.accountId) : undefined;
     if (!to || !chat) return;
     if (this.consumeEcho(chat.key, event.text)) return;
-    await this.update((s) => recordOutbound(s, to, event.text, this.host.now()));
+    await this.update((s) => recordOutbound(s, to, event.text, this.host.now(), {}, this.limits));
   }
 
   /** System context for the helper agent's turn, or undefined for any other agent. */
-  helperContextFor(ctx: { agentId?: string; channel?: string; senderId?: string }): string | undefined {
+  helperContextFor(ctx: { agentId?: string; channel?: string; accountId?: string; senderId?: string }): string | undefined {
     if (ctx.agentId !== this.settings.helperAgentId) return undefined;
     const sender = ctx.senderId ? safeNumber(ctx.senderId) : undefined;
-    const chat = ctx.channel === CHANNEL && sender ? findChat(this.current(), sender, { rules: this.rules }) : undefined;
+    const chat = ctx.channel === CHANNEL && sender ? this.chatOn(sender, ctx.accountId) : undefined;
     if (!chat) return "This conversation has no open Envoy chat. Reply exactly NO_REPLY and do nothing else.";
     return helperContext(chat);
   }
 
-  /** True when a send must be blocked: the helper writing to a number with no open chat, or anyone writing to a closed chat. */
-  shouldCancelSend(event: { channel: string; to: string; sessionKey?: string }): boolean {
+  /**
+   * True when a send must be blocked: the helper writing to a number with no open chat on that account,
+   * or anyone writing to a closed chat's number on that chat's account.
+   */
+  shouldCancelSend(event: { channel: string; accountId?: string; to: string; sessionKey?: string }): boolean {
     if (event.channel !== CHANNEL) return false;
     const to = safeNumber(event.to);
     if (!to) return false;
-    const open = findChat(this.current(), to, { rules: this.rules });
-    if (open) return false;
+    if (this.chatOn(to, event.accountId)) return false;
     const isHelper = (event.sessionKey ?? "").startsWith(`agent:${this.settings.helperAgentId}:`);
     if (isHelper) return true;
-    return Boolean(findChat(this.current(), to, { includeClosed: true, rules: this.rules }));
+    return Boolean(this.chatOn(to, event.accountId, true));
   }
 
   async tick(): Promise<void> {

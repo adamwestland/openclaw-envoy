@@ -373,3 +373,20 @@ describe("tools pass the trusted caller to every operation", () => {
     expect((await tool(f, "envoy_stop", { agentId: "main" }).execute("id", { number: BIZ })).content[0].text).toMatch(/stopped/i);
   });
 });
+
+describe("hooks pass the account", () => {
+  it("does not record a message that arrives on another account", async () => {
+    const f = fakeApi();
+    registerEnvoy(f.api, fakeDeps());
+    await ready(f);
+    await tool(f, "envoy_start").execute("id", startParams);
+    await f.hooks.message_received({ from: BIZ, content: "other account" }, { channelId: "whatsapp", accountId: "work" });
+    const res = await tool(f, "envoy_result").execute("id", { number: BIZ });
+    expect(res.content[0].text).not.toContain("other account");
+  });
+
+  it("accepts the new limits in config", () => {
+    const s = parseSettings({ ownerNumbers: [OWNER], maxMessagesPerChat: 50, idleHours: 24, maxChatDays: 7, maxMessageChars: 1000, maxClosedChats: 10 });
+    expect(s.limits).toMatchObject({ maxMessagesPerChat: 50, idleHours: 24, maxChatDays: 7, maxMessageChars: 1000, maxClosedChats: 10 });
+  });
+});

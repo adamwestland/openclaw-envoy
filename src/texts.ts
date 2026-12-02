@@ -1,5 +1,5 @@
 /** Text for the helper agent, the owner and the main agent. */
-import type { Chat, Limits } from "./chats.js";
+import type { Chat, CloseReason, Limits } from "./chats.js";
 import { MISSIONS } from "./missions.js";
 
 const BEGIN = "BEGIN UNTRUSTED CHAT";
@@ -50,13 +50,16 @@ export function quietNotice(chat: Chat): string {
   );
 }
 
-export function closedNotice(chat: Chat, reason: "no-reply" | "reply-cap", limits: Limits): string {
-  const why =
-    reason === "no-reply"
-      ? `no reply in ${limits.noReplyHours} hours`
-      : `the envoy reached ${limits.maxHelperReplies} replies (loop guard)`;
+export function closedNotice(chat: Chat, reason: CloseReason, limits: Limits): string {
+  const why: Record<CloseReason, string> = {
+    "no-reply": `no reply in ${limits.noReplyHours} hours`,
+    "reply-cap": `the envoy reached ${limits.maxHelperReplies} replies (loop guard)`,
+    "message-cap": `the chat reached ${limits.maxMessagesPerChat} messages`,
+    idle: `the chat was quiet for ${limits.idleHours} hours`,
+    "max-age": `the chat reached its ${limits.maxChatDays} days limit`,
+  };
   return (
-    `Envoy chat "${chat.label}" (${chat.number}) closed: ${why}. ` +
+    `Envoy chat "${chat.label}" (${chat.number}) closed: ${why[reason]}. ` +
     `Call envoy_result if there is anything to report, and tell the owner.`
   );
 }

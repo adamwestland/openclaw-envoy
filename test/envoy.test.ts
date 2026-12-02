@@ -374,3 +374,45 @@ describe("caller checks on every operation (ClawScan MCP07, caller authorization
     await expect(envoy.stop(BIZ, WAKE_TURN)).resolves.toBeDefined();
   });
 });
+
+describe("account-aware message hooks (ClawScan: cross-account transcript)", () => {
+  beforeEach(async () => {
+    await envoy.start(startArgs, OWNER_CALL);
+  });
+
+  it("records their message only when it arrives on the chat's account (missing account means default)", async () => {
+    await envoy.onInbound({ channel: "whatsapp", accountId: "work", from: BIZ, text: "other account" });
+    await envoy.onInbound({ channel: "whatsapp", from: BIZ, text: "no account given" });
+    await envoy.onInbound({ channel: "whatsapp", accountId: "default", from: BIZ, text: "default account" });
+    const text = await envoy.result(BIZ);
+    expect(text).not.toContain("other account");
+    expect(text).toContain("no account given");
+    expect(text).toContain("default account");
+  });
+
+  it("counts envoy replies only on the chat's account", async () => {
+    await envoy.onOutboundSent({ channel: "whatsapp", accountId: "work", to: BIZ, text: "x", success: true });
+    expect((await envoy.status()).open[0]!.helperReplies).toBe(0);
+  });
+
+  it("gives the brief only for a turn on the chat's account", () => {
+    expect(envoy.helperContextFor({ agentId: "envoy", channel: "whatsapp", accountId: "work", senderId: BIZ })).not.toContain("full blood panel");
+    expect(envoy.helperContextFor({ agentId: "envoy", channel: "whatsapp", accountId: "default", senderId: BIZ })).toContain("full blood panel");
+  });
+
+  it("blocks a helper send on another account, and leaves other agents' sends on another account alone", async () => {
+    expect(envoy.shouldCancelSend({ channel: "whatsapp", accountId: "work", to: BIZ, sessionKey: "agent:envoy:x" })).toBe(true);
+    await envoy.stop(BIZ);
+    expect(envoy.shouldCancelSend({ channel: "whatsapp", accountId: "work", to: BIZ, sessionKey: "agent:main:main" })).toBe(false);
+    expect(envoy.shouldCancelSend({ channel: "whatsapp", accountId: "default", to: BIZ, sessionKey: "agent:main:main" })).toBe(true);
+  });
+
+  it("ignores events with no account for a chat on a second account", async () => {
+    const work = new Envoy(host, new StateStore(mkdtempSync(join(tmpdir(), "envoy-"))), { ...settings, accountId: "work" });
+    await work.init();
+    host.config.channels.whatsapp.allowFrom = [OWNER];
+    await work.start({ ...startArgs, number: "+447700900123" }, OWNER_CALL);
+    await work.onInbound({ channel: "whatsapp", from: "+447700900123", text: "ambiguous" });
+    expect(await work.result("+447700900123")).not.toContain("ambiguous");
+  });
+});

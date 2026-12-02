@@ -12,6 +12,16 @@ export type Limits = {
   quietMinutes: number;
   minApprovalChars: number;
   minBriefChars: number;
+  /** A stored message is cut to this many characters. */
+  maxMessageChars: number;
+  /** A chat stops storing messages and closes at this many messages. */
+  maxMessagesPerChat: number;
+  /** A chat closes after this many quiet hours, even after they replied. */
+  idleHours: number;
+  /** A chat closes this many days after it starts. */
+  maxChatDays: number;
+  /** Closed chats kept for envoy_result and the dashboard. */
+  maxClosedChats: number;
 };
 
 export const DEFAULT_LIMITS: Limits = {
@@ -21,6 +31,11 @@ export const DEFAULT_LIMITS: Limits = {
   quietMinutes: 20,
   minApprovalChars: 15,
   minBriefChars: 40,
+  maxMessageChars: 4000,
+  maxMessagesPerChat: 200,
+  idleHours: 72,
+  maxChatDays: 14,
+  maxClosedChats: 50,
 };
 
 export type ChatMessage = { from: "envoy" | "them"; at: string; text: string };
@@ -54,7 +69,9 @@ export type StartInput = Pick<
   "number" | "forms" | "label" | "mission" | "brief" | "firstMessage" | "approved" | "channel" | "accountId"
 >;
 
-export type DueAction = { kind: "close"; key: string; reason: "no-reply" | "reply-cap" } | { kind: "notify-quiet"; key: string };
+export type CloseReason = "no-reply" | "reply-cap" | "message-cap" | "idle" | "max-age";
+
+export type DueAction = { kind: "close"; key: string; reason: CloseReason } | { kind: "notify-quiet"; key: string };
 
 export function emptyState(): EnvoyState {
   return { version: 1, chats: {}, closed: [] };
@@ -71,10 +88,14 @@ export function openChats(state: EnvoyState): Chat[] {
 export function findChat(
   state: EnvoyState,
   number: string,
-  options: { includeClosed?: boolean; rules?: readonly NumberFormRule[] } = {},
+  options: { includeClosed?: boolean; rules?: readonly NumberFormRule[]; accountId?: string } = {},
 ): Chat | undefined {
   const rules = options.rules ?? DEFAULT_NUMBER_FORMS;
-  const chat = Object.values(state.chats).find((c) => c.forms.some((f) => sameNumber(f, number, rules)));
+  const chat = Object.values(state.chats).find(
+    (c) =>
+      (options.accountId === undefined || c.accountId === options.accountId) &&
+      c.forms.some((f) => sameNumber(f, number, rules)),
+  );
   if (!chat) return undefined;
   if (chat.status !== "open" && !options.includeClosed) return undefined;
   return chat;
@@ -147,9 +168,15 @@ function withOpenChat(
   return state;
 }
 
-export function recordInbound(state: EnvoyState, number: string, text: string, now: Date): EnvoyState {
+function bounded(text: string, limits: Limits): string {
+  if (text.length <= limits.maxMessageChars) return text;
+  return `${text.slice(0, limits.maxMessageChars)} [cut: ${text.length - limits.maxMessageChars} more characters]`;
+}
+
+export function recordInbound(state: EnvoyState, number: string, text: string, now: Date, limits: Limits = DEFAULT_LIMITS): EnvoyState {
   return withOpenChat(state, number, (chat) => {
-    chat.messages.push({ from: "them", at: now.toISOString(), text });
+    if (chat.messages.length >= limits.maxMessagesPerChat) return;
+    chat.messages.push({ from: "them", at: now.toISOString(), text: bounded(text, limits) });
   });
 }
 
@@ -159,11 +186,13 @@ export function recordOutbound(
   text: string,
   now: Date,
   options: { first?: boolean } = {},
+  limits: Limits = DEFAULT_LIMITS,
 ): EnvoyState {
   return withOpenChat(state, number, (chat) => {
-    chat.messages.push({ from: "envoy", at: now.toISOString(), text });
     if (options.first) chat.firstSentAt ??= now.toISOString();
     else chat.helperReplies += 1;
+    if (chat.messages.length >= limits.maxMessagesPerChat) return;
+    chat.messages.push({ from: "envoy", at: now.toISOString(), text: bounded(text, limits) });
   });
 }
 
@@ -173,26 +202,52 @@ export function markNotified(state: EnvoyState, number: string, _now: Date): Env
   });
 }
 
-export function stopChat(input: EnvoyState, number: string, reason: string, now: Date): EnvoyState {
-  return withOpenChat(input, number, (chat) => {
+export function stopChat(input: EnvoyState, number: string, reason: string, now: Date, limits: Limits = DEFAULT_LIMITS): EnvoyState {
+  const state = withOpenChat(input, number, (chat) => {
     chat.status = "closed";
     chat.closedAt = now.toISOString();
     chat.closedReason = reason;
   });
+  return pruneClosed(state, limits);
+}
+
+/** Keeps only the newest closed chats, so the state file stays bounded. */
+function pruneClosed(input: EnvoyState, limits: Limits): EnvoyState {
+  const closedInMap = Object.values(input.chats).filter((c) => c.status === "closed");
+  const all = [...closedInMap, ...input.closed].sort((a, b) => (b.closedAt ?? "").localeCompare(a.closedAt ?? ""));
+  if (all.length <= limits.maxClosedChats) return input;
+  const keep = new Set(all.slice(0, limits.maxClosedChats));
+  const state = clone(input);
+  for (const chat of closedInMap) if (!keep.has(chat)) delete state.chats[chat.key];
+  state.closed = input.closed.filter((c) => keep.has(c)).map((c) => clone(c));
+  return state;
 }
 
 export function dueActions(state: EnvoyState, limits: Limits, now: Date): DueAction[] {
   const actions: DueAction[] = [];
   for (const chat of openChats(state)) {
+    const close = (reason: CloseReason) => actions.push({ kind: "close", key: chat.key, reason });
     if (chat.helperReplies > limits.maxHelperReplies) {
-      actions.push({ kind: "close", key: chat.key, reason: "reply-cap" });
+      close("reply-cap");
+      continue;
+    }
+    if (chat.messages.length >= limits.maxMessagesPerChat) {
+      close("message-cap");
+      continue;
+    }
+    if (now.getTime() - Date.parse(chat.startedAt) > limits.maxChatDays * 86_400_000) {
+      close("max-age");
       continue;
     }
     const theirs = chat.messages.filter((m) => m.from === "them");
     const last = chat.messages.at(-1)?.at ?? chat.firstSentAt ?? chat.startedAt;
     const quietMs = now.getTime() - Date.parse(last);
     if (theirs.length === 0) {
-      if (quietMs > limits.noReplyHours * 3_600_000) actions.push({ kind: "close", key: chat.key, reason: "no-reply" });
+      if (quietMs > limits.noReplyHours * 3_600_000) close("no-reply");
+      continue;
+    }
+    if (quietMs > limits.idleHours * 3_600_000) {
+      close("idle");
       continue;
     }
     if (theirs.length > chat.notifiedInbound && quietMs >= limits.quietMinutes * 60_000) {

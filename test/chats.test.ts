@@ -167,3 +167,59 @@ describe("stopChat", () => {
     expect(findChat(state, "+525512345678")).toBeUndefined();
   });
 });
+
+describe("bounded transcripts (ClawScan MCP05)", () => {
+  function sentChat(limits = DEFAULT_LIMITS) {
+    const { state } = startChat(emptyState(), input(), limits, T0);
+    return recordOutbound(state, "+525512345678", "Hola...", T0, { first: true }, limits);
+  }
+
+  it("cuts a stored message to the size limit", () => {
+    const limits = { ...DEFAULT_LIMITS, maxMessageChars: 10 };
+    const state = recordInbound(sentChat(limits), "+525512345678", "x".repeat(50), minutes(1), limits);
+    const text = findChat(state, "+525512345678")!.messages.at(-1)!.text;
+    expect(text.startsWith("xxxxxxxxxx")).toBe(true);
+    expect(text.length).toBeLessThanOrEqual(10 + 40);
+    expect(text).toMatch(/cut/);
+  });
+
+  it("stops storing messages once a chat reaches the message cap, and asks for a close", () => {
+    const limits = { ...DEFAULT_LIMITS, maxMessagesPerChat: 5 };
+    let state = sentChat(limits);
+    for (let i = 0; i < 10; i++) state = recordInbound(state, "+525512345678", `m${i}`, minutes(1 + i), limits);
+    expect(findChat(state, "+525512345678")!.messages).toHaveLength(5);
+    expect(dueActions(state, limits, minutes(12))).toEqual([{ kind: "close", key: "+525512345678", reason: "message-cap" }]);
+  });
+
+  it("closes a chat that went quiet for the idle limit even after they replied", () => {
+    let state = recordInbound(sentChat(), "+525512345678", "Sí", minutes(1));
+    state = markNotified(state, "+525512345678", minutes(22));
+    expect(dueActions(state, DEFAULT_LIMITS, minutes(60))).toEqual([]);
+    expect(dueActions(state, DEFAULT_LIMITS, minutes(1 + 72 * 60 + 1))).toEqual([
+      { kind: "close", key: "+525512345678", reason: "idle" },
+    ]);
+  });
+
+  it("closes a chat at its maximum age, however active it is", () => {
+    let state = sentChat();
+    const day = 24 * 60;
+    for (let d = 1; d <= 15; d++) state = recordInbound(state, "+525512345678", `day ${d}`, minutes(d * day - 5));
+    expect(dueActions(state, DEFAULT_LIMITS, minutes(14 * day + 1))).toContainEqual({
+      kind: "close",
+      key: "+525512345678",
+      reason: "max-age",
+    });
+  });
+
+  it("keeps only the newest closed chats", () => {
+    let state = emptyState();
+    const limits = { ...DEFAULT_LIMITS, maxClosedChats: 3 };
+    for (let i = 0; i < 6; i++) {
+      const n = `+1416555010${i}`;
+      state = startChat(state, input({ number: n, forms: [n] }), limits, minutes(i * 10)).state;
+      state = stopChat(state, n, "done", minutes(i * 10 + 1), limits);
+    }
+    const closed = [...Object.values(state.chats).filter((c) => c.status === "closed"), ...state.closed];
+    expect(closed.map((c) => c.number).sort()).toEqual(["+14165550103", "+14165550104", "+14165550105"]);
+  });
+});

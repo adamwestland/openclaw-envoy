@@ -41,6 +41,11 @@ export function parseSettings(raw: Record<string, unknown> | undefined): Setting
       quietMinutes: num("quietMinutes"),
       minApprovalChars: num("minApprovalChars"),
       minBriefChars: num("minBriefChars"),
+      maxMessageChars: num("maxMessageChars"),
+      maxMessagesPerChat: num("maxMessagesPerChat"),
+      idleHours: num("idleHours"),
+      maxChatDays: num("maxChatDays"),
+      maxClosedChats: num("maxClosedChats"),
     },
   };
 }
@@ -245,19 +250,19 @@ export function registerEnvoy(api: any, deps: PluginDeps): void {
   api.on("message_received", async (event: any, ctx: any) => {
     if (!settings) return;
     const e = await getEnvoy();
-    await e.onInbound({ channel: ctx?.channelId, from: event?.metadata?.senderE164 ?? event?.from, text: String(event?.content ?? "") });
+    await e.onInbound({ channel: ctx?.channelId, accountId: ctx?.accountId, from: event?.metadata?.senderE164 ?? event?.from, text: String(event?.content ?? "") });
   });
 
   api.on("message_sent", async (event: any, ctx: any) => {
     if (!settings) return;
     const e = await getEnvoy();
-    await e.onOutboundSent({ channel: ctx?.channelId, to: event?.to, text: String(event?.content ?? ""), success: event?.success === true });
+    await e.onOutboundSent({ channel: ctx?.channelId, accountId: ctx?.accountId, to: event?.to, text: String(event?.content ?? ""), success: event?.success === true });
   });
 
   api.on("message_sending", async (event: any, ctx: any) => {
     if (!settings) return undefined;
     const e = await getEnvoy();
-    if (e.shouldCancelSend({ channel: ctx?.channelId, to: event?.to, sessionKey: ctx?.sessionKey })) {
+    if (e.shouldCancelSend({ channel: ctx?.channelId, accountId: ctx?.accountId, to: event?.to, sessionKey: ctx?.sessionKey })) {
       return { cancel: true, cancelReason: "Envoy: this number has no open envoy chat." };
     }
     return undefined;
@@ -266,7 +271,7 @@ export function registerEnvoy(api: any, deps: PluginDeps): void {
   api.on("before_prompt_build", async (_event: any, ctx: any) => {
     if (!settings || ctx?.agentId !== settings.helperAgentId) return undefined;
     const e = await getEnvoy();
-    const context = e.helperContextFor({ agentId: ctx.agentId, channel: ctx.channel, senderId: ctx.senderId });
+    const context = e.helperContextFor({ agentId: ctx.agentId, channel: ctx.channel, accountId: ctx.accountId, senderId: ctx.senderId });
     return context ? { appendSystemContext: context, toolsAllow: [] } : undefined;
   });
 
