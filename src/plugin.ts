@@ -163,7 +163,7 @@ export function registerEnvoy(api: any, deps: PluginDeps): void {
     "Send an envoy to chat with a business for the owner. Only with the owner's quoted yes. The envoy shares only what the brief lists and agrees to nothing.",
     Type.Object({
       number: Type.String({ description: "The business's number, international format (+ and country code)." }),
-      label: Type.String({ description: "Short name for the chat, for example 'lab tests'." }),
+      label: Type.String({ description: "Short name for the chat, for example 'two-bedroom apartment'." }),
       mission: Type.String({ description: `Mission type. One of: ${missionIds().join(", ")}.` }),
       brief: Type.String({ description: "What to ask, and exactly what the envoy may share." }),
       firstMessage: Type.String({ description: "The first message, sent word for word." }),

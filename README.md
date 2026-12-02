@@ -9,6 +9,14 @@ You tell your agent what you want to know. With your yes, it sends an envoy: a s
 that messages the business, asks the questions in the brief, and collects the answers. When the business
 replies and the chat goes quiet, your agent reads the chat and reports back to you.
 
+## Why I built it
+
+I recently moved to Mexico City. For a lot of apartments here, the only way to get information is to WhatsApp a phone number. My Spanish isn't good enough for a back-and-forth with every landlord, so I put OpenClaw on it.
+
+Now I tell my agent which apartment I'm interested in and what I want to know: the rent, the deposit, what's included and when I can see it. With my yes, it sends an envoy. The envoy asks in Spanish, collects the answers, and my agent tells me what they said in English.
+
+## Missions
+
 The envoy works on a **mission**. Each mission has fixed rules. This version has one mission:
 
 | Mission | The envoy may | The envoy may not |
