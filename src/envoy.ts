@@ -15,7 +15,15 @@ import {
   type EnvoyState,
   type Limits,
 } from "./chats.js";
-import { closeChatInConfig, findConfigProblems, openChatInConfig, type ChatRoute } from "./config-edit.js";
+import {
+  addToAllowFrom,
+  allowFromFor,
+  closeChatInConfig,
+  findConfigProblems,
+  hasHelperRoute,
+  openChatInConfig,
+  type ChatRoute,
+} from "./config-edit.js";
 import { DEFAULT_NUMBER_FORMS, normalizeNumber, numberForms, sameNumber, type NumberFormRule } from "./phone.js";
 import type { StateStore } from "./store.js";
 import { closedNotice, helperContext, quietNotice, resultForOwner } from "./texts.js";
@@ -112,6 +120,20 @@ export class Envoy {
     throw new Error("Refused: only the owner can start or stop an envoy, and this turn is not from the owner.");
   }
 
+  /**
+   * Refuses a turn whose sender is known and is not an owner. A turn with no sender (a timer wake-up,
+   * or a dashboard call the gateway already authorized) is allowed, so open chats can still be read and stopped.
+   */
+  assertCaller(caller: Caller): void {
+    if (caller.senderIsOwner === true) return;
+    const sender = caller.senderId ? safeNumber(caller.senderId) : undefined;
+    if (caller.senderId) {
+      if (sender && this.settings.owners.some((o) => sameNumber(o, sender, this.rules))) return;
+      throw new Error("Refused: only the owner can use Envoy, and this turn is from someone else.");
+    }
+    if (caller.senderIsOwner === false) throw new Error("Refused: only the owner can use Envoy, and this turn is from someone else.");
+  }
+
   private route(chat: Pick<Chat, "forms" | "accountId">): ChatRoute {
     return { channel: CHANNEL, accountId: chat.accountId, agentId: this.settings.helperAgentId, forms: chat.forms };
   }
@@ -181,12 +203,14 @@ export class Envoy {
     return true;
   }
 
-  async status(): Promise<{ open: Chat[] }> {
+  async status(caller: Caller = {}): Promise<{ open: Chat[] }> {
+    this.assertCaller(caller);
     return { open: openChats(this.current()) };
   }
 
   /** What the dashboard widget shows. Leaves out the brief and the approval quote. */
-  async dashboardView(): Promise<{ open: DashboardChat[]; closed: DashboardChat[] }> {
+  async dashboardView(caller: Caller = {}): Promise<{ open: DashboardChat[]; closed: DashboardChat[] }> {
+    this.assertCaller(caller);
     const state = this.current();
     const view = (c: Chat): DashboardChat => ({
       number: c.number,
@@ -207,14 +231,16 @@ export class Envoy {
     return { open: openChats(state).map(view), closed: closed.map(view) };
   }
 
-  async result(number: string): Promise<string> {
+  async result(number: string, caller: Caller = {}): Promise<string> {
+    this.assertCaller(caller);
     const chat = findChat(this.current(), normalizeNumber(number), { includeClosed: true, rules: this.rules });
     if (!chat) throw new Error(`No envoy chat with ${number}.`);
     return resultForOwner(chat);
   }
 
-  /** Any main-agent turn may stop a chat: stopping only removes access, so it needs no owner check. */
-  async stop(number: string): Promise<Chat> {
+  /** The owner, or a turn with no sender (a timer wake-up), may stop a chat. */
+  async stop(number: string, caller: Caller = {}): Promise<Chat> {
+    this.assertCaller(caller);
     const chat = findChat(this.current(), normalizeNumber(number), { rules: this.rules });
     if (!chat) throw new Error(`No open envoy chat with ${number}.`);
     return this.close(chat.key, "stopped by owner");
@@ -286,28 +312,22 @@ export class Envoy {
    */
   async reconcile(): Promise<void> {
     const cfg = this.host.readConfig();
-    const bindings: any[] = Array.isArray(cfg.bindings) ? cfg.bindings : [];
-    const allowFrom: string[] = cfg.channels?.[CHANNEL]?.allowFrom ?? [];
-    const routed = (n: string) =>
-      bindings.some((b) => b?.agentId === this.settings.helperAgentId && b?.match?.channel === CHANNEL && b?.match?.peer?.id === n);
-
     for (const chat of openChats(this.current())) {
-      if (!chat.forms.every(routed)) {
+      const route = this.route(chat);
+      if (!chat.forms.every((n) => hasHelperRoute(cfg, route, n))) {
         await this.close(chat.key, "route missing at gateway start");
         await this.host.wake(`Envoy chat "${chat.label}" (${chat.number}) closed: its route was missing at gateway start.`);
       }
     }
-    const missing = openChats(this.current()).flatMap((c) => c.forms.filter((f) => !allowFrom.includes(f)));
-    if (missing.length === 0) return;
-    await this.writeConfig((c) => {
-      const next = structuredClone(c);
-      next.channels ??= {};
-      next.channels[CHANNEL] ??= {};
-      next.channels[CHANNEL].allowFrom = [...(next.channels[CHANNEL].allowFrom ?? []), ...missing.filter((m) => !(next.channels[CHANNEL].allowFrom ?? []).includes(m))];
-      return next;
-    }, this.openRoutes(this.current()));
-    this.host.log.info(`Envoy put back ${missing.length} allowFrom entries for open chats.`);
+    for (const chat of openChats(this.current())) {
+      const route = this.route(chat);
+      const missing = chat.forms.filter((f) => !allowFromFor(this.host.readConfig(), route).includes(f));
+      if (missing.length === 0) continue;
+      await this.writeConfig((c) => addToAllowFrom(c, route, missing), this.openRoutes(this.current()));
+      this.host.log.info(`Envoy put back ${missing.length} allowlist entries for "${chat.label}" on account "${chat.accountId}".`);
+    }
   }
+
 }
 
 function safeNumber(value: string): string | undefined {

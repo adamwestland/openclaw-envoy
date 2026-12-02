@@ -342,3 +342,34 @@ describe("envoy_widget", () => {
     expect(res.details.widget_code).toMatch(/<div|<section|<main/);
   });
 });
+
+describe("tools pass the trusted caller to every operation", () => {
+  const stranger = { agentId: "main", senderIsOwner: false, requesterSenderId: "+14165550199" };
+
+  it("refuses status, result, stop and widget for a turn from someone else, and changes nothing", async () => {
+    const f = fakeApi();
+    registerEnvoy(f.api, fakeDeps());
+    await ready(f);
+    await tool(f, "envoy_start").execute("id", startParams);
+    const before = structuredClone(f.config);
+    for (const [name, params] of [
+      ["envoy_status", {}],
+      ["envoy_result", { number: BIZ }],
+      ["envoy_stop", { number: BIZ }],
+      ["envoy_widget", {}],
+    ] as const) {
+      const res = await tool(f, name, stranger).execute("id", params);
+      expect(res.content[0].text, name).toMatch(/refused/i);
+    }
+    expect(f.config).toEqual(before);
+  });
+
+  it("lets a turn with no sender (a timer wake-up) read and stop chats", async () => {
+    const f = fakeApi();
+    registerEnvoy(f.api, fakeDeps());
+    await ready(f);
+    await tool(f, "envoy_start").execute("id", startParams);
+    expect((await tool(f, "envoy_result", { agentId: "main" }).execute("id", { number: BIZ })).content[0].text).toContain("lab tests");
+    expect((await tool(f, "envoy_stop", { agentId: "main" }).execute("id", { number: BIZ })).content[0].text).toMatch(/stopped/i);
+  });
+});

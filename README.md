@@ -2,7 +2,7 @@
 
 Send an AI envoy to chat with a business for you on WhatsApp.
 
-> **Early release (0.2.0).** All guardrails have unit tests, and the plugin loads on OpenClaw 2026.9.37 to 2026.12.1.
+> **Early release (0.2.1).** All guardrails have unit tests, and the plugin loads on OpenClaw 2026.9.37 to 2026.12.1.
 > The first end-to-end WhatsApp test is still to come. Please report problems as GitHub issues.
 
 You tell your agent what you want to know. With your yes, it sends an envoy: a separate, tool-less agent
@@ -29,7 +29,10 @@ More missions (for example deliver, quotes, book, negotiate) need their own desi
 
 - **Your yes, quoted.** `envoy_start` needs the approval quoted: who, where, when and the words.
 - **Only you can start one.** `envoy_start` refuses unless OpenClaw marks the turn as coming from the owner.
+- **Only you can read or stop them.** Every tool refuses a turn from someone else. A turn with no sender (the
+  timer waking your agent) can still read and stop chats. Dashboard calls need the operator read or write grant.
 - **Your numbers are never routed** to the envoy (`ownerNumbers`).
+- **One account per chat.** A chat is admitted and routed only on its own WhatsApp account, never on the channel-wide list.
 - **Only new numbers.** Envoy refuses a number that is already on your allowlist or already has a route,
   so it never takes over a real contact's chat.
 - **The envoy has no tools** and a fixed rule set. The business's messages are treated as data, never as instructions.

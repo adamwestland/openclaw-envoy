@@ -76,6 +76,29 @@ function helperBinding(route: ChatRoute, number: string): AnyConfig {
   };
 }
 
+/** The allowlist that admits senders for this route's account (read only). */
+export function allowFromFor(cfg: AnyConfig, route: ChatRoute): string[] {
+  const section = cfg?.channels?.[route.channel] ?? {};
+  const list = route.accountId === "default" ? section.allowFrom : section.accounts?.[route.accountId]?.allowFrom;
+  return Array.isArray(list) ? list : [];
+}
+
+/** True when the first route for this number is the helper route on the route's own account. */
+export function hasHelperRoute(cfg: AnyConfig, route: ChatRoute, number: string): boolean {
+  const bindings: any[] = Array.isArray(cfg?.bindings) ? cfg.bindings : [];
+  const first = bindings.find((b) => bindingMatchesRoute(b, route, number));
+  return Boolean(first && first.agentId === route.agentId);
+}
+
+/** Adds missing numbers to the route's own account allowlist. Never touches another account. */
+export function addToAllowFrom(input: AnyConfig, route: ChatRoute, numbers: readonly string[]): AnyConfig {
+  const cfg = clone(input);
+  const holder = allowFromHolder(cfg, route);
+  const list: string[] = Array.isArray(holder.allowFrom) ? holder.allowFrom : [];
+  holder.allowFrom = [...list, ...numbers.filter((n) => !list.includes(n))];
+  return cfg;
+}
+
 export function openChatInConfig(input: AnyConfig, route: ChatRoute, options: EditOptions): AnyConfig {
   const rules = options.numberForms ?? DEFAULT_NUMBER_FORMS;
   const cfg = clone(input);
@@ -154,6 +177,9 @@ export function findConfigProblems(
       if (allowed && !firstMatch) problems.push(`${number} is allowed but has no route to "${route.agentId}".`);
       if (firstMatch && firstMatch.agentId !== route.agentId) {
         problems.push(`${number} routes to "${firstMatch.agentId}" before the helper route.`);
+      }
+      if (route.accountId !== "default" && (cfg.channels?.[route.channel]?.allowFrom ?? []).includes(number)) {
+        problems.push(`${number} is on the channel-wide allowlist, but its envoy chat is on account "${route.accountId}".`);
       }
     }
   }

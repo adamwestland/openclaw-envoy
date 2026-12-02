@@ -302,3 +302,75 @@ describe("dashboard view", () => {
     expect(view.open[0]!.messages.at(-1)!.text).toBe("m24");
   });
 });
+
+describe("second WhatsApp account (ClawScan MCP07, reconcile)", () => {
+  async function workEnvoy() {
+    const e = new Envoy(host, new StateStore(mkdtempSync(join(tmpdir(), "envoy-"))), { ...settings, accountId: "work" });
+    await e.init();
+    return e;
+  }
+
+  it("admits the chat on its own account, not on the channel-wide list", async () => {
+    const e = await workEnvoy();
+    await e.start(startArgs, OWNER_CALL);
+    expect(host.config.channels.whatsapp.accounts.work.allowFrom).toEqual([BIZ, BIZ_OLD]);
+    expect(host.config.channels.whatsapp.allowFrom).toEqual([OWNER]);
+  });
+
+  it("puts back missing entries on the chat's own account at gateway start, and leaves the default account alone", async () => {
+    const e = await workEnvoy();
+    await e.start(startArgs, OWNER_CALL);
+    host.config.channels.whatsapp.accounts.work.allowFrom = [];
+    await e.reconcile();
+    expect(host.config.channels.whatsapp.accounts.work.allowFrom).toEqual([BIZ, BIZ_OLD]);
+    expect(host.config.channels.whatsapp.allowFrom).toEqual([OWNER]);
+  });
+
+  it("closes the chat when its only route is on another account", async () => {
+    const e = await workEnvoy();
+    await e.start(startArgs, OWNER_CALL);
+    for (const b of host.config.bindings) b.match.accountId = "default";
+    host.config.channels.whatsapp.accounts.work.allowFrom = [];
+    await e.reconcile();
+    expect((await e.status({})).open).toEqual([]);
+    expect(host.config.channels.whatsapp.allowFrom).toEqual([OWNER]);
+    expect(host.config.channels.whatsapp.accounts.work.allowFrom).toEqual([]);
+  });
+});
+
+describe("caller checks on every operation (ClawScan MCP07, caller authorization)", () => {
+  const STRANGER = { senderIsOwner: false, senderId: "+14165550199" };
+  const WAKE_TURN = {};
+
+  beforeEach(async () => {
+    await envoy.start(startArgs, OWNER_CALL);
+  });
+
+  it("refuses status, result, dashboard view and stop for a turn from someone else", async () => {
+    await expect(envoy.status(STRANGER)).rejects.toThrow(/owner/i);
+    await expect(envoy.result(BIZ, STRANGER)).rejects.toThrow(/owner/i);
+    await expect(envoy.dashboardView(STRANGER)).rejects.toThrow(/owner/i);
+    await expect(envoy.stop(BIZ, STRANGER)).rejects.toThrow(/owner/i);
+  });
+
+  it("refuses a sender number that is not an owner even without the owner flag", async () => {
+    await expect(envoy.status({ senderId: "+14165550199" })).rejects.toThrow(/owner/i);
+  });
+
+  it("leaves state and routing unchanged after a refused stop", async () => {
+    const before = structuredClone(host.config);
+    await expect(envoy.stop(BIZ, STRANGER)).rejects.toThrow();
+    expect(host.config).toEqual(before);
+    expect((await envoy.status(OWNER_CALL)).open).toHaveLength(1);
+  });
+
+  it("does not reveal whether a chat exists before the check", async () => {
+    await expect(envoy.result("+447700900123", STRANGER)).rejects.toThrow(/owner/i);
+  });
+
+  it("allows the owner, and a turn with no sender (a timer wake-up)", async () => {
+    await expect(envoy.status(OWNER_CALL)).resolves.toBeDefined();
+    await expect(envoy.result(BIZ, WAKE_TURN)).resolves.toContain("lab tests");
+    await expect(envoy.stop(BIZ, WAKE_TURN)).resolves.toBeDefined();
+  });
+});

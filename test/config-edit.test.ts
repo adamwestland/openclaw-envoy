@@ -165,3 +165,12 @@ describe("findConfigProblems", () => {
     expect(findConfigProblems(baseConfig(), [], { owners: [OWNER], helperAgentId: "envoy" })).toEqual([]);
   });
 });
+
+describe("second account safety check", () => {
+  it("reports an envoy number on the channel-wide list when its chat is on another account", () => {
+    const route: ChatRoute = { channel: "whatsapp", accountId: "work", agentId: "envoy", forms: ["+447700900123"] };
+    const cfg = openChatInConfig(baseConfig(), route, { owners: [OWNER] });
+    cfg.channels.whatsapp.allowFrom.push("+447700900123");
+    expect(findConfigProblems(cfg, [route], { owners: [OWNER], helperAgentId: "envoy" }).join("\n")).toMatch(/channel-wide/);
+  });
+});
