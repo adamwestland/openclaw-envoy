@@ -4,3 +4,5 @@ dist/
 .claude/
 reports/
 .DS_Store
+CLAUDE.md
+local/
