@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -19,6 +19,7 @@ function fakeApi(pluginConfig: Record<string, unknown> = { ownerNumbers: [OWNER]
   const events: { text: string; opts: any }[] = [];
   const heartbeats: any[] = [];
   const writes: any[] = [];
+  const methods: Record<string, { handler: Function; opts: any }> = {};
   const api: any = {
     id: "envoy",
     pluginConfig,
@@ -48,6 +49,9 @@ function fakeApi(pluginConfig: Record<string, unknown> = { ownerNumbers: [OWNER]
       hooks[name] = handler;
     },
     registerService: (service: any) => services.push(service),
+    registerGatewayMethod: (name: string, handler: Function, opts: any) => {
+      methods[name] = { handler, opts };
+    },
   };
   return {
     api,
@@ -57,6 +61,7 @@ function fakeApi(pluginConfig: Record<string, unknown> = { ownerNumbers: [OWNER]
     events,
     heartbeats,
     writes,
+    methods,
     get config() {
       return config;
     },
@@ -274,5 +279,66 @@ describe("registerEnvoy", () => {
     expect(f.events[0]!.text).toContain("envoy_result");
     expect(f.events[0]!.opts.sessionKey).toBe("agent:main:main");
     expect(f.heartbeats[0]).toMatchObject({ intent: "immediate", sessionKey: "agent:main:main" });
+  });
+});
+
+async function call(f: ReturnType<typeof fakeApi>, method: string, params: any = {}) {
+  let out: { ok: boolean; payload: any; error?: any } | undefined;
+  await f.methods[method]!.handler({ params, client: {}, respond: (ok: boolean, payload: any, error?: any) => (out = { ok, payload, error }) });
+  return out!;
+}
+
+describe("dashboard methods", () => {
+  it("registers a read method for the chat list and a write method for stop", () => {
+    const f = fakeApi();
+    registerEnvoy(f.api, fakeDeps());
+    expect(f.methods["envoy.chats.list"]!.opts).toMatchObject({ scope: "operator.read" });
+    expect(f.methods["envoy.chats.stop"]!.opts).toMatchObject({ scope: "operator.write" });
+  });
+
+  it("lists chats and stops one", async () => {
+    const f = fakeApi();
+    registerEnvoy(f.api, fakeDeps());
+    await ready(f);
+    await tool(f, "envoy_start").execute("id", startParams);
+    const list = await call(f, "envoy.chats.list");
+    expect(list.ok).toBe(true);
+    expect(list.payload.open[0].number).toBe(BIZ);
+    const stopped = await call(f, "envoy.chats.stop", { number: BIZ });
+    expect(stopped.ok).toBe(true);
+    expect(f.config.channels.whatsapp.allowFrom).toEqual([OWNER]);
+  });
+
+  it("answers a bad stop request with an error, not a crash", async () => {
+    const f = fakeApi();
+    registerEnvoy(f.api, fakeDeps());
+    await ready(f);
+    const res = await call(f, "envoy.chats.stop", {});
+    expect(res.ok).toBe(false);
+    expect(res.error.code).toBe("INVALID_REQUEST");
+  });
+
+  it("matches the manifest's dashboard bindings and action verbs", async () => {
+    const manifest = JSON.parse(readFileSync(new URL("../openclaw.plugin.json", import.meta.url), "utf8"));
+    expect(manifest.dashboard.dataBindings).toEqual([
+      expect.objectContaining({ id: "chats.list", method: "envoy.chats.list" }),
+    ]);
+    expect(manifest.dashboard.actionVerbs).toEqual([
+      expect.objectContaining({ id: "stop", method: "envoy.chats.stop" }),
+    ]);
+  });
+});
+
+describe("envoy_widget", () => {
+  it("returns the widget page and how to pin it with the two grants", async () => {
+    const f = fakeApi();
+    registerEnvoy(f.api, fakeDeps());
+    await ready(f);
+    const res = await tool(f, "envoy_widget").execute("id", {});
+    const text = res.content[0].text;
+    expect(text).toContain("show_widget");
+    expect(text).toContain("envoy.chats.list");
+    expect(text).toContain("envoy.stop");
+    expect(res.details.widget_code).toMatch(/<div|<section|<main/);
   });
 });

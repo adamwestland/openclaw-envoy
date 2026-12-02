@@ -2,7 +2,7 @@
 
 Send an AI envoy to chat with a business for you on WhatsApp.
 
-> **Early release (0.1.1).** All guardrails have unit tests, and the plugin loads on OpenClaw 2026.9.37 to 2026.12.1.
+> **Early release (0.2.0).** All guardrails have unit tests, and the plugin loads on OpenClaw 2026.9.37 to 2026.12.1.
 > The first end-to-end WhatsApp test is still to come. Please report problems as GitHub issues.
 
 You tell your agent what you want to know. With your yes, it sends an envoy: a separate, tool-less agent
@@ -96,7 +96,7 @@ the ninth digit). Envoy routes both forms, so a reply from either form arrives. 
      },
      "agents": {
        "entries": {
-         "main": { "tools": { "alsoAllow": ["envoy_start", "envoy_status", "envoy_result", "envoy_stop"] } }
+         "main": { "tools": { "alsoAllow": ["envoy_start", "envoy_status", "envoy_result", "envoy_stop", "envoy_widget"] } }
        }
      }
    }
@@ -127,8 +127,24 @@ the ninth digit). Envoy routes both forms, so a reply from either form arrives. 
 | `envoy_status` | Lists open chats. |
 | `envoy_result` | Returns a chat. The business's text is marked as untrusted. |
 | `envoy_stop` | Removes the route and keeps the transcript. |
+| `envoy_widget` | Returns the dashboard widget and how to pin it. |
 
 The envoy agent never gets these tools.
+
+## Dashboard widget
+
+Envoy has a dashboard card for the Control UI. It shows open chats (who, mission, messages, envoy replies
+against the cap, the last 20 messages), recently closed chats, and a Stop button. You can choose the
+courier or the warrior picture.
+
+Ask your agent to "pin the Envoy dashboard". It calls `envoy_widget`, then `show_widget` with `pin: true`.
+The widget asks for two grants, which you approve once:
+
+- `envoy.chats.list`: read the chats.
+- `envoy.stop`: stop a chat.
+
+The widget runs sandboxed. It shows the business's text as plain text, never as HTML, and loads nothing
+from outside. It does not show the brief or your approval quote.
 
 ## Development
 

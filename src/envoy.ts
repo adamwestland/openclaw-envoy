@@ -46,6 +46,20 @@ export type Settings = {
 /** Who is calling a tool, as OpenClaw reports it. Never taken from tool arguments. */
 export type Caller = { senderIsOwner?: boolean; senderId?: string };
 
+export type DashboardChat = {
+  number: string;
+  label: string;
+  mission: string;
+  status: "open" | "closed";
+  startedAt: string;
+  lastActivity: string;
+  closedReason?: string;
+  theirMessages: number;
+  envoyReplies: number;
+  maxEnvoyReplies: number;
+  messages: { from: "envoy" | "them"; at: string; text: string }[];
+};
+
 export type StartArgs = {
   number: string;
   label: string;
@@ -169,6 +183,28 @@ export class Envoy {
 
   async status(): Promise<{ open: Chat[] }> {
     return { open: openChats(this.current()) };
+  }
+
+  /** What the dashboard widget shows. Leaves out the brief and the approval quote. */
+  async dashboardView(): Promise<{ open: DashboardChat[]; closed: DashboardChat[] }> {
+    const state = this.current();
+    const view = (c: Chat): DashboardChat => ({
+      number: c.number,
+      label: c.label,
+      mission: c.mission,
+      status: c.status,
+      startedAt: c.startedAt,
+      lastActivity: c.messages.at(-1)?.at ?? c.firstSentAt ?? c.startedAt,
+      ...(c.closedReason ? { closedReason: c.closedReason } : {}),
+      theirMessages: c.messages.filter((m) => m.from === "them").length,
+      envoyReplies: c.helperReplies,
+      maxEnvoyReplies: this.limits.maxHelperReplies,
+      messages: c.messages.slice(-20).map((m) => ({ from: m.from, at: m.at, text: m.text })),
+    });
+    const closed = [...Object.values(state.chats).filter((c) => c.status === "closed"), ...state.closed]
+      .sort((a, b) => (b.closedAt ?? "").localeCompare(a.closedAt ?? ""))
+      .slice(0, 10);
+    return { open: openChats(state).map(view), closed: closed.map(view) };
   }
 
   async result(number: string): Promise<string> {

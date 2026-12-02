@@ -260,3 +260,45 @@ describe("reconcile at gateway start", () => {
     expect(host.woken[0]).toMatch(/route/i);
   });
 });
+
+describe("dashboard view", () => {
+  it("lists open chats with counts, limits and recent messages, and recent closed chats", async () => {
+    await envoy.start(startArgs, OWNER_CALL);
+    await envoy.onInbound({ channel: "whatsapp", from: BIZ, text: "Sí, 900 pesos." });
+    await envoy.onOutboundSent({ channel: "whatsapp", to: BIZ, text: "¿Necesito cita?", success: true });
+    const view = await envoy.dashboardView();
+    expect(view.open).toHaveLength(1);
+    expect(view.open[0]).toMatchObject({
+      number: BIZ,
+      label: "lab tests",
+      mission: "research",
+      status: "open",
+      theirMessages: 1,
+      envoyReplies: 1,
+      maxEnvoyReplies: 15,
+    });
+    expect(view.open[0]!.lastActivity).toBeDefined();
+    expect(view.open[0]!.messages.map((m) => m.from)).toEqual(["envoy", "them", "envoy"]);
+    expect(view.closed).toEqual([]);
+
+    await envoy.stop(BIZ);
+    const after = await envoy.dashboardView();
+    expect(after.open).toEqual([]);
+    expect(after.closed[0]).toMatchObject({ number: BIZ, status: "closed", closedReason: "stopped by owner" });
+  });
+
+  it("does not include the brief or the approval quote", async () => {
+    await envoy.start(startArgs, OWNER_CALL);
+    const text = JSON.stringify(await envoy.dashboardView());
+    expect(text).not.toContain("full blood panel");
+    expect(text).not.toContain("yes send it");
+  });
+
+  it("keeps only the last 20 messages per chat", async () => {
+    await envoy.start(startArgs, OWNER_CALL);
+    for (let i = 0; i < 25; i++) await envoy.onInbound({ channel: "whatsapp", from: BIZ, text: `m${i}` });
+    const view = await envoy.dashboardView();
+    expect(view.open[0]!.messages).toHaveLength(20);
+    expect(view.open[0]!.messages.at(-1)!.text).toBe("m24");
+  });
+});

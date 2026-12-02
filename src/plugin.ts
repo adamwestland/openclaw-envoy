@@ -2,6 +2,7 @@
  * Connects the Envoy core to the OpenClaw plugin API: settings, tools, hooks and the timer service.
  * OpenClaw-specific calls that are not on `api` come in through PluginDeps, so tests can replace them.
  */
+import { readFileSync } from "node:fs";
 import { Type } from "typebox";
 import { DEFAULT_LIMITS, type Limits } from "./chats.js";
 import { Envoy, type AfterWrite, type Host, type Settings } from "./envoy.js";
@@ -9,7 +10,7 @@ import { missionIds } from "./missions.js";
 import { normalizeNumber, type NumberFormRule } from "./phone.js";
 import { StateStore } from "./store.js";
 
-export const TOOL_NAMES = ["envoy_start", "envoy_status", "envoy_result", "envoy_stop"] as const;
+export const TOOL_NAMES = ["envoy_start", "envoy_status", "envoy_result", "envoy_stop", "envoy_widget"] as const;
 
 export type PluginDeps = {
   send: Host["send"];
@@ -43,6 +44,8 @@ export function parseSettings(raw: Record<string, unknown> | undefined): Setting
     },
   };
 }
+
+class BadRequest extends Error {}
 
 function text(value: string, details: Record<string, unknown> = {}) {
   return { content: [{ type: "text" as const, text: value }], details };
@@ -196,6 +199,44 @@ export function registerEnvoy(api: any, deps: PluginDeps): void {
   registerTool("envoy_stop", "Stop an envoy chat. Removes the route and keeps the transcript.", numberParam, async (e, params) => {
     const chat = await e.stop(params.number);
     return text(`Envoy chat "${chat.label}" (${chat.number}) stopped. The transcript is kept.`);
+  });
+
+  registerTool("envoy_widget", "Get the Envoy dashboard widget and how to pin it.", Type.Object({}), async () => {
+    const widgetCode = readFileSync(new URL("../templates/dashboard-widget.html", import.meta.url), "utf8");
+    return text(
+      [
+        "To pin the Envoy dashboard, call show_widget with:",
+        '- title: "Envoy"',
+        "- pin: true",
+        "- widget_code: the widget_code value in this result's details (pass it unchanged)",
+        '- capabilities: { "tools": ["envoy.chats.list", "envoy.stop"] }',
+        "envoy.chats.list lets the widget read the chats. envoy.stop lets its Stop button close a chat.",
+      ].join("\n"),
+      { widget_code: widgetCode, capabilities: { tools: ["envoy.chats.list", "envoy.stop"] } },
+    );
+  });
+
+  // Dashboard methods. A pinned widget can call these once the operator grants them.
+  const method = (name: string, scope: "operator.read" | "operator.write", run: (e: Envoy, params: any) => Promise<unknown>) => {
+    api.registerGatewayMethod?.(
+      name,
+      async ({ params, respond }: any) => {
+        try {
+          respond(true, await run(await getEnvoy(), params ?? {}));
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          const code = error instanceof BadRequest ? "INVALID_REQUEST" : "UNAVAILABLE";
+          respond(false, { error: message }, { code, message });
+        }
+      },
+      { scope },
+    );
+  };
+  method("envoy.chats.list", "operator.read", (e) => e.dashboardView());
+  method("envoy.chats.stop", "operator.write", async (e, params) => {
+    if (typeof params.number !== "string" || !params.number) throw new BadRequest("number is required.");
+    const chat = await e.stop(params.number);
+    return { stopped: chat.number };
   });
 
   // Hooks. Each does nothing when the plugin has no valid settings.

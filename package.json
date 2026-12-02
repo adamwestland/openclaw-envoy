@@ -1,6 +1,6 @@
 {
   "name": "openclaw-envoy",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Send an AI envoy to chat with a business for you, with an approval and strict guardrails.",
   "scripts": {
     "test": "vitest run",

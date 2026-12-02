@@ -2,38 +2,113 @@
   "id": "envoy",
   "name": "Envoy",
   "description": "Send an AI envoy to chat with a business for you on WhatsApp. It asks what the brief says, shares only what the brief allows, agrees to nothing, and reports back.",
-  "categories": ["productivity"],
+  "categories": [
+    "productivity"
+  ],
   "contracts": {
-    "tools": ["envoy_start", "envoy_status", "envoy_result", "envoy_stop"]
+    "tools": [
+      "envoy_start",
+      "envoy_status",
+      "envoy_result",
+      "envoy_stop",
+      "envoy_widget"
+    ]
   },
   "toolMetadata": {
-    "envoy_start": { "optional": true },
-    "envoy_status": { "optional": true },
-    "envoy_result": { "optional": true },
-    "envoy_stop": { "optional": true }
+    "envoy_start": {
+      "optional": true
+    },
+    "envoy_status": {
+      "optional": true
+    },
+    "envoy_result": {
+      "optional": true
+    },
+    "envoy_stop": {
+      "optional": true
+    },
+    "envoy_widget": {
+      "optional": true
+    }
   },
-  "activation": { "onStartup": true },
+  "activation": {
+    "onStartup": true
+  },
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
-    "required": ["ownerNumbers"],
+    "required": [
+      "ownerNumbers"
+    ],
     "properties": {
       "ownerNumbers": {
         "type": "array",
         "minItems": 1,
-        "items": { "type": "string" },
+        "items": {
+          "type": "string"
+        },
         "description": "The owner's own numbers, international format. Only the owner can start an envoy, and these numbers are never routed to the helper."
       },
-      "helperAgentId": { "type": "string", "default": "envoy", "description": "The agent that talks to the business. Create it with no tools." },
-      "accountId": { "type": "string", "default": "default", "description": "The WhatsApp account to send from." },
-      "afterWrite": { "type": "string", "enum": ["auto", "restart"], "default": "auto", "description": "What the gateway does after Envoy changes a route: auto (hot reload) or restart." },
-      "allowedCountryCodes": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Country calling codes Envoy may message, for example [\"1\", \"52\"]. Empty means every country." },
-      "maxOpenChats": { "type": "integer", "minimum": 1, "default": 5 },
-      "maxHelperReplies": { "type": "integer", "minimum": 1, "default": 15, "description": "Close a chat after this many envoy replies (loop guard)." },
-      "noReplyHours": { "type": "integer", "minimum": 1, "default": 72, "description": "Close a chat when nobody replies in this many hours." },
-      "quietMinutes": { "type": "integer", "minimum": 1, "default": 20, "description": "Wake the main agent when they replied and the chat has been quiet this long." },
-      "minApprovalChars": { "type": "integer", "minimum": 1, "default": 15 },
-      "minBriefChars": { "type": "integer", "minimum": 1, "default": 40 },
+      "helperAgentId": {
+        "type": "string",
+        "default": "envoy",
+        "description": "The agent that talks to the business. Create it with no tools."
+      },
+      "accountId": {
+        "type": "string",
+        "default": "default",
+        "description": "The WhatsApp account to send from."
+      },
+      "afterWrite": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "restart"
+        ],
+        "default": "auto",
+        "description": "What the gateway does after Envoy changes a route: auto (hot reload) or restart."
+      },
+      "allowedCountryCodes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "default": [],
+        "description": "Country calling codes Envoy may message, for example [\"1\", \"52\"]. Empty means every country."
+      },
+      "maxOpenChats": {
+        "type": "integer",
+        "minimum": 1,
+        "default": 5
+      },
+      "maxHelperReplies": {
+        "type": "integer",
+        "minimum": 1,
+        "default": 15,
+        "description": "Close a chat after this many envoy replies (loop guard)."
+      },
+      "noReplyHours": {
+        "type": "integer",
+        "minimum": 1,
+        "default": 72,
+        "description": "Close a chat when nobody replies in this many hours."
+      },
+      "quietMinutes": {
+        "type": "integer",
+        "minimum": 1,
+        "default": 20,
+        "description": "Wake the main agent when they replied and the chat has been quiet this long."
+      },
+      "minApprovalChars": {
+        "type": "integer",
+        "minimum": 1,
+        "default": 15
+      },
+      "minBriefChars": {
+        "type": "integer",
+        "minimum": 1,
+        "default": 40
+      },
       "numberForms": {
         "type": "array",
         "default": [],
@@ -41,16 +116,64 @@
         "items": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["countryCode", "insertAt", "insert", "nationalLength"],
+          "required": [
+            "countryCode",
+            "insertAt",
+            "insert",
+            "nationalLength"
+          ],
           "properties": {
-            "countryCode": { "type": "string" },
-            "insertAt": { "type": "integer", "minimum": 0 },
-            "insert": { "type": "string" },
-            "nationalLength": { "type": "integer", "minimum": 1 },
-            "nextDigits": { "type": "array", "items": { "type": "string" } }
+            "countryCode": {
+              "type": "string"
+            },
+            "insertAt": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "insert": {
+              "type": "string"
+            },
+            "nationalLength": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "nextDigits": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         }
       }
     }
+  },
+  "dashboard": {
+    "dataBindings": [
+      {
+        "id": "chats.list",
+        "method": "envoy.chats.list",
+        "description": "List open and recently closed envoy chats, with recent messages. Business text is untrusted."
+      }
+    ],
+    "actionVerbs": [
+      {
+        "id": "stop",
+        "method": "envoy.chats.stop",
+        "description": "Stop an envoy chat: remove its route and keep the transcript.",
+        "paramShape": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "number"
+          ],
+          "properties": {
+            "number": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    ]
   }
 }
