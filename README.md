@@ -2,7 +2,7 @@
 
 Send an AI envoy to chat with a business for you on WhatsApp.
 
-> **Early release (0.1.0).** All guardrails have unit tests, and the plugin loads on OpenClaw 2026.9.37 to 2026.12.1.
+> **Early release (0.1.1).** All guardrails have unit tests, and the plugin loads on OpenClaw 2026.9.37 to 2026.12.1.
 > The first end-to-end WhatsApp test is still to come. Please report problems as GitHub issues.
 
 You tell your agent what you want to know. With your yes, it sends an envoy: a separate, tool-less agent
