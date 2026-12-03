@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 (2026-12-02)
+
+- Fix: 0.3.0 failed to load when installed from ClawHub ("Cannot find package 'typebox'"), because ClawHub
+  installs do not install npm dependencies. The plugin is now one bundled file with no runtime dependencies,
+  and CI checks that it stays that way.
+
 ## 0.3.0 (2026-12-02)
 
 - New: `openclaw envoy setup` sets Envoy up in one config edit (helper agent, hook access, owner, allow list,
