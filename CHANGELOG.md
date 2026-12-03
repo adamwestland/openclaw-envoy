@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.2.4)
+## 0.2.4 (2026-12-02)
 
 - README: the research mission is a list instead of a narrow table, number forms have their own heading,
   and the contributing and security links point to GitHub so they work on ClawHub.
