@@ -27,12 +27,14 @@ function fakeApi(pluginConfig: Record<string, unknown> = { ownerNumbers: [OWNER]
     runtime: {
       config: {
         current: () => structuredClone(config),
+        // Same rule as OpenClaw 2026.11.3 (configMutationTransform): the mutated draft is written,
+        // and whatever mutate returns is only passed back as `result`.
         mutateConfigFile: async (params: any) => {
           const draft = structuredClone(config);
-          const replaced = await params.mutate(draft, {});
-          config = replaced ?? draft;
+          const result = await params.mutate(draft, {});
+          config = draft;
           writes.push(params.afterWrite);
-          return { result: undefined };
+          return { result };
         },
       },
       system: {
@@ -173,7 +175,7 @@ describe("host self-check", () => {
 
 describe("parseSettings", () => {
   it("needs at least one owner number", () => {
-    expect(() => parseSettings({})).toThrow(/ownerNumbers/);
+    expect(() => parseSettings({})).toThrow(/not set up yet.*openclaw envoy setup/);
   });
 
   it("fills in defaults", () => {
@@ -218,7 +220,7 @@ describe("registerEnvoy", () => {
     registerEnvoy(f.api, fakeDeps());
     await ready(f).catch(() => undefined);
     const result = await tool(f, "envoy_status").execute("id", {});
-    expect(result.content[0].text).toMatch(/ownerNumbers/);
+    expect(result.content[0].text).toMatch(/not set up yet.*openclaw envoy setup/i);
   });
 
   it("runs a whole chat: start, inbound, helper context, quiet wake, result, stop", async () => {
@@ -388,5 +390,41 @@ describe("hooks pass the account", () => {
   it("accepts the new limits in config", () => {
     const s = parseSettings({ ownerNumbers: [OWNER], maxMessagesPerChat: 50, idleHours: 24, maxChatDays: 7, maxMessageChars: 1000, maxClosedChats: 10 });
     expect(s.limits).toMatchObject({ maxMessagesPerChat: 50, idleHours: 24, maxChatDays: 7, maxMessageChars: 1000, maxClosedChats: 10 });
+  });
+});
+
+describe("setup command", () => {
+  it("registers the envoy CLI command with a descriptor", () => {
+    const f = fakeApi();
+    const cli: any[] = [];
+    f.api.registerCli = (registrar: any, opts: any) => cli.push({ registrar, opts });
+    registerEnvoy(f.api, fakeDeps());
+    expect(cli[0].opts.descriptors).toEqual([expect.objectContaining({ name: "envoy", hasSubcommands: true })]);
+  });
+
+  it("is in the manifest, and owner numbers are no longer required there", () => {
+    const manifest = JSON.parse(readFileSync(new URL("../openclaw.plugin.json", import.meta.url), "utf8"));
+    expect(manifest.cliCommands).toEqual([expect.objectContaining({ name: "envoy", hasSubcommands: true })]);
+    expect(manifest.configSchema.required ?? []).not.toContain("ownerNumbers");
+    expect(manifest.uiHints.ownerNumbers.label).toBeDefined();
+  });
+});
+
+describe("CLI metadata registration", () => {
+  it("does not touch api.runtime during cli-metadata registration, and still registers the command", () => {
+    const f = fakeApi();
+    const cli: any[] = [];
+    f.api.registerCli = (registrar: any, opts: any) => cli.push(opts);
+    f.api.registrationMode = "cli-metadata";
+    Object.defineProperty(f.api, "runtime", {
+      get() {
+        throw new Error("runtime is intentionally unavailable during cli-metadata registration");
+      },
+    });
+    const warnings: string[] = [];
+    f.api.logger.warn = (m: string) => warnings.push(m);
+    expect(() => registerEnvoy(f.api, fakeDeps())).not.toThrow();
+    expect(cli).toHaveLength(1);
+    expect(warnings).toEqual([]);
   });
 });

@@ -37,13 +37,9 @@
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
-    "required": [
-      "ownerNumbers"
-    ],
     "properties": {
       "ownerNumbers": {
         "type": "array",
-        "minItems": 1,
         "items": {
           "type": "string"
         },
@@ -205,5 +201,84 @@
         }
       }
     ]
+  },
+  "cliCommands": [
+    {
+      "name": "envoy",
+      "description": "Set up and manage Envoy",
+      "hasSubcommands": true
+    }
+  ],
+  "uiHints": {
+    "ownerNumbers": {
+      "label": "Owner numbers",
+      "help": "Your own WhatsApp numbers. Only you can start an envoy, and these are never routed to it.",
+      "placeholder": "+15555550100"
+    },
+    "helperAgentId": {
+      "label": "Helper agent",
+      "help": "The agent that talks to the business. It must have no tools."
+    },
+    "accountId": {
+      "label": "WhatsApp account",
+      "advanced": true
+    },
+    "afterWrite": {
+      "label": "After a route change",
+      "help": "auto: hot reload. restart: restart the gateway.",
+      "advanced": true
+    },
+    "allowedCountryCodes": {
+      "label": "Allowed country codes",
+      "help": "Empty means every country.",
+      "advanced": true
+    },
+    "maxOpenChats": {
+      "label": "Open chats at one time"
+    },
+    "maxHelperReplies": {
+      "label": "Envoy reply cap",
+      "advanced": true
+    },
+    "noReplyHours": {
+      "label": "Close after no reply (hours)",
+      "advanced": true
+    },
+    "quietMinutes": {
+      "label": "Report after quiet (minutes)",
+      "advanced": true
+    },
+    "idleHours": {
+      "label": "Close after quiet (hours)",
+      "advanced": true
+    },
+    "maxChatDays": {
+      "label": "Close after (days)",
+      "advanced": true
+    },
+    "maxMessagesPerChat": {
+      "label": "Messages per chat",
+      "advanced": true
+    },
+    "maxMessageChars": {
+      "label": "Characters per stored message",
+      "advanced": true
+    },
+    "maxClosedChats": {
+      "label": "Closed chats kept",
+      "advanced": true
+    },
+    "minApprovalChars": {
+      "label": "Shortest approval quote",
+      "advanced": true
+    },
+    "minBriefChars": {
+      "label": "Shortest brief",
+      "advanced": true
+    },
+    "numberForms": {
+      "label": "Extra two-form countries",
+      "advanced": true
+    }
   }
 }

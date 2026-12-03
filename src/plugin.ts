@@ -2,13 +2,16 @@
  * Connects the Envoy core to the OpenClaw plugin API: settings, tools, hooks and the timer service.
  * OpenClaw-specific calls that are not on `api` come in through PluginDeps, so tests can replace them.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { Type } from "typebox";
 import { DEFAULT_LIMITS, type Limits } from "./chats.js";
 import { Envoy, type AfterWrite, type Host, type Settings } from "./envoy.js";
 import { missionIds } from "./missions.js";
 import { normalizeNumber, type NumberFormRule } from "./phone.js";
 import { StateStore } from "./store.js";
+import { runSetup } from "./setup.js";
 
 export const TOOL_NAMES = ["envoy_start", "envoy_status", "envoy_result", "envoy_stop", "envoy_widget"] as const;
 
@@ -23,7 +26,7 @@ export function parseSettings(raw: Record<string, unknown> | undefined): Setting
   const cfg = raw ?? {};
   const owners = Array.isArray(cfg.ownerNumbers) ? cfg.ownerNumbers.map((n) => normalizeNumber(String(n))) : [];
   if (owners.length === 0) {
-    throw new Error("Envoy needs ownerNumbers in plugins.entries.envoy.config (the owner's own numbers, in international format).");
+    throw new Error("Envoy is not set up yet. On the gateway host, run: openclaw envoy setup");
   }
   const num = (key: keyof Limits) => (typeof cfg[key] === "number" && (cfg[key] as number) > 0 ? (cfg[key] as number) : DEFAULT_LIMITS[key]);
   const afterWrite: AfterWrite = cfg.afterWrite === "restart" ? "restart" : "auto";
@@ -51,6 +54,12 @@ export function parseSettings(raw: Record<string, unknown> | undefined): Setting
 }
 
 class BadRequest extends Error {}
+
+/** Makes `target` hold exactly the keys and values of `next`. */
+export function replaceInPlace(target: Record<string, unknown>, next: Record<string, unknown>): void {
+  for (const key of Object.keys(target)) if (!(key in next)) delete target[key];
+  Object.assign(target, next);
+}
 
 function text(value: string, details: Record<string, unknown> = {}) {
   return { content: [{ type: "text" as const, text: value }], details };
@@ -82,10 +91,12 @@ export function registerEnvoy(api: any, deps: PluginDeps): void {
     settings = parseSettings(api.pluginConfig);
   } catch (error) {
     settingsError = error instanceof Error ? error.message : String(error);
-    api.logger.warn(settingsError);
+    if (api.registrationMode === undefined || api.registrationMode === "full") api.logger.warn(settingsError);
   }
 
-  const missing = missingHostFeatures(api);
+  // During "cli-metadata" registration OpenClaw blocks api.runtime, so only the full load checks the host.
+  const fullLoad = api.registrationMode === undefined || api.registrationMode === "full";
+  const missing = fullLoad ? missingHostFeatures(api) : [];
   if (missing.length > 0) {
     api.logger.warn(`Envoy: this OpenClaw version lacks ${missing.join("; ")}. envoy_start is turned off. Please report it with your OpenClaw version.`);
   }
@@ -100,7 +111,9 @@ export function registerEnvoy(api: any, deps: PluginDeps): void {
     mutateConfig: async (mutate, afterWrite) => {
       await api.runtime.config.mutateConfigFile({
         afterWrite: afterWrite === "restart" ? { mode: "restart", reason: "envoy route change" } : { mode: "auto" },
-        mutate: (draft: any) => mutate(draft),
+        // OpenClaw writes the draft it passes in and ignores mutate's return value,
+        // so copy the edited config into the draft in place.
+        mutate: (draft: any) => replaceInPlace(draft, mutate(structuredClone(draft))),
       });
     },
     send: (message) => deps.send(message),
@@ -245,6 +258,57 @@ export function registerEnvoy(api: any, deps: PluginDeps): void {
     const chat = await e.stop(params.number);
     return { stopped: chat.number };
   });
+
+  api.registerCli?.(
+    ({ program }: any) => {
+      const envoy = program.command("envoy").description("Envoy: send an AI envoy to chat with a business for you");
+      envoy
+        .command("setup")
+        .description("Set up Envoy: helper agent, hook access, owner number and tools, in one config edit")
+        .option("--owner <number>", "your own WhatsApp number, international format")
+        .option("--main-agent <id>", "the agent you talk to (default: main)")
+        .option("--helper-agent <id>", "the helper agent's id (default: envoy)")
+        .option("--no-tools", "do not give the main agent the Envoy tools")
+        .option("--dry-run", "show the changes without making them")
+        .option("--yes", "do not ask before applying")
+        .action(async (opts: any) => {
+          await runSetup({
+            readConfig: () => api.runtime.config.current({ clone: true }),
+            writeConfig: async (next) => {
+              await api.runtime.config.mutateConfigFile({
+                afterWrite: { mode: "auto" },
+                mutate: (draft: any) => replaceInPlace(draft, next),
+              });
+            },
+            confirm: async (question) => {
+              const rl = createInterface({ input: process.stdin, output: process.stdout });
+              try {
+                return /^y(es)?$/i.test((await rl.question(`${question} [y/N] `)).trim());
+              } finally {
+                rl.close();
+              }
+            },
+            fileExists: (path) => existsSync(path),
+            writeFile: (path, content) => {
+              mkdirSync(dirname(path), { recursive: true });
+              writeFileSync(path, content, { flag: "wx" });
+            },
+            agentsTemplate: readFileSync(new URL("../templates/AGENTS.md", import.meta.url), "utf8"),
+            stateDir: api.runtime.state.resolveStateDir(),
+            out: (line) => console.log(line),
+            options: {
+              owner: opts.owner,
+              mainAgent: opts.mainAgent,
+              helperAgent: opts.helperAgent,
+              noTools: opts.tools === false,
+              dryRun: opts.dryRun === true,
+              yes: opts.yes === true,
+            },
+          });
+        });
+    },
+    { descriptors: [{ name: "envoy", description: "Set up and manage Envoy", hasSubcommands: true }] },
+  );
 
   // Hooks. Each does nothing when the plugin has no valid settings.
   api.on("message_received", async (event: any, ctx: any) => {

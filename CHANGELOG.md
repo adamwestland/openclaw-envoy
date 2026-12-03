@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 (2026-12-02)
+
+- New: `openclaw envoy setup` sets Envoy up in one config edit (helper agent, hook access, owner, allow list,
+  tools), with `--dry-run`, `--no-tools`, `--owner`, `--main-agent`, `--helper-agent` and `--yes`.
+- New: until setup has run, every tool says "Envoy is not set up yet" and names the command.
+- New: labels for the plugin settings form.
+- Fix: Envoy's config edits now reach OpenClaw. OpenClaw writes the draft it passes to a config edit and
+  ignores the returned config, so in 0.2.x and earlier `envoy_start` sent the first message without adding
+  the route or the allowlist entry, and replies were dropped. Upgrade from any earlier version.
+- Fix: no `api.runtime` access while OpenClaw only reads the plugin's CLI commands.
+
 ## 0.2.4 (2026-12-02)
 
 - README: the research mission is a list instead of a narrow table, number forms have their own heading,

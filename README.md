@@ -2,7 +2,7 @@
 
 Send an AI envoy to chat with a business for you on WhatsApp.
 
-> **Early release (0.2.4).** All guardrails have unit tests, and the plugin loads on OpenClaw 2026.9.37 to 2026.12.1.
+> **Early release (0.3.0).** All guardrails have unit tests, and the plugin loads on OpenClaw 2026.9.37 to 2026.12.1.
 > The first end-to-end WhatsApp test is still to come. Please report problems as GitHub issues.
 
 You tell your agent what you want to know. With your yes, it sends an envoy: a separate, tool-less agent
@@ -78,56 +78,33 @@ the ninth digit). Envoy routes both forms, so a reply from either form arrives. 
    openclaw plugins install clawhub:openclaw-envoy
    ```
 
-2. Create the envoy agent with no tools. For example, in `openclaw.json`:
+2. Set it up. Run this on the gateway host:
 
-   ```json
-   {
-     "agents": {
-       "entries": {
-         "envoy": {
-           "name": "Envoy",
-           "workspace": "~/.openclaw/workspace-envoy",
-           "skills": [],
-           "tools": {
-             "profile": "minimal",
-             "deny": ["group:runtime", "group:fs", "group:web", "group:sessions", "message", "cron", "gateway"]
-           }
-         }
-       }
-     }
-   }
+   ```bash
+   openclaw envoy setup
    ```
 
-   Put a short `AGENTS.md` in its workspace saying who it works for. See `templates/AGENTS.md`.
+   It shows every change, asks once, and makes them in one config edit:
 
-3. Configure the plugin, let it see the envoy's prompt, and give the tools to your main agent:
+   - creates the helper agent `envoy` with no tools, and its `AGENTS.md` (edit it to say who the envoy works for)
+   - lets Envoy add the mission rules and brief to the helper's prompt (`hooks.allowConversationAccess`)
+   - sets you as the owner. It finds your number in `commands.ownerAllowFrom` or a WhatsApp allowlist
+     with one number. Otherwise pass `--owner +15555550100`.
+   - adds Envoy to `plugins.allow` if your install uses an allow list
+   - gives your main agent the Envoy tools
 
-   ```json
-   {
-     "plugins": {
-       "entries": {
-         "envoy": {
-           "enabled": true,
-           "hooks": { "allowConversationAccess": true },
-           "config": { "ownerNumbers": ["+15555550100"] }
-         }
-       }
-     },
-     "agents": {
-       "entries": {
-         "main": { "tools": { "alsoAllow": ["envoy_start", "envoy_status", "envoy_result", "envoy_stop", "envoy_widget"] } }
-       }
-     }
-   }
-   ```
+   Options: `--dry-run` shows the changes only, `--no-tools` skips the tools, `--main-agent <id>` and
+   `--helper-agent <id>` pick other agents, `--yes` does not ask.
 
-4. Run `openclaw config validate`.
+3. Restart the gateway if it does not reload config on its own.
+
+Until setup has run, every Envoy tool answers "Envoy is not set up yet" and names the command.
 
 ## Config
 
 | Key | Default | Meaning |
 |---|---|---|
-| `ownerNumbers` | (required) | Your own numbers. Only you can start an envoy, and these are never routed to it. |
+| `ownerNumbers` | (set by setup) | Your own numbers. Only you can start an envoy, and these are never routed to it. |
 | `helperAgentId` | `envoy` | The agent that talks to the business. |
 | `accountId` | `default` | The WhatsApp account to send from. |
 | `afterWrite` | `auto` | After a route change: `auto` (hot reload) or `restart` (gateway restart). |
