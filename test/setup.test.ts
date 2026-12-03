@@ -140,10 +140,13 @@ function io(overrides: Partial<Parameters<typeof runSetup>[0]> = {}) {
   const lines: string[] = [];
   const files: Record<string, string> = {};
   let written: any;
-  const deps = {
+  const deps: any = {
     readConfig: () => cfg(),
-    writeConfig: async (next: any) => {
-      written = next;
+    editConfig: async (edit: any) => {
+      const draft = structuredClone(deps.readConfig());
+      const result = edit(draft);
+      written = draft;
+      return result;
     },
     confirm: async () => true,
     fileExists: (p: string) => p in files,
@@ -212,5 +215,34 @@ describe("runSetup", () => {
     await runSetup(t.deps);
     expect(t.written.agents.entries.main.tools).toBeUndefined();
     expect(t.written.plugins.entries.envoy.config.ownerNumbers).toEqual(["+14165550199"]);
+  });
+});
+
+describe("runSetup edits the saved config, never the runtime view", () => {
+  it("does not copy runtime-only defaults into the saved config", async () => {
+    const source = cfg();
+    const runtime = { ...cfg(), messages: { queue: { allowCollaborativeSteering: true } }, agents: { entries: { main: {} }, defaults: { maxConcurrent: 4 } } };
+    let saved: any = structuredClone(source);
+    const lines: string[] = [];
+    await runSetup({
+      readConfig: () => structuredClone(runtime),
+      editConfig: async (edit) => {
+        const draft = structuredClone(saved);
+        const result = edit(draft);
+        saved = draft;
+        return result;
+      },
+      confirm: async () => true,
+      fileExists: () => false,
+      writeFile: () => {},
+      agentsTemplate: "",
+      stateDir: "/state",
+      out: (l) => lines.push(l),
+      options: { yes: true },
+    });
+    expect(saved.messages).toBeUndefined();
+    expect(saved.agents.defaults).toBeUndefined();
+    expect(saved.plugins.entries.envoy.enabled).toBe(true);
+    expect(saved.plugins.entries.envoy.config).toEqual({ ownerNumbers: [OWNER] });
   });
 });

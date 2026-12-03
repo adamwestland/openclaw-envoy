@@ -11,7 +11,7 @@ import { Envoy, type AfterWrite, type Host, type Settings } from "./envoy.js";
 import { missionIds } from "./missions.js";
 import { normalizeNumber, type NumberFormRule } from "./phone.js";
 import { StateStore } from "./store.js";
-import { runSetup } from "./setup.js";
+import { replaceInPlace, runSetup } from "./setup.js";
 
 export const TOOL_NAMES = ["envoy_start", "envoy_status", "envoy_result", "envoy_stop", "envoy_widget"] as const;
 
@@ -54,12 +54,6 @@ export function parseSettings(raw: Record<string, unknown> | undefined): Setting
 }
 
 class BadRequest extends Error {}
-
-/** Makes `target` hold exactly the keys and values of `next`. */
-export function replaceInPlace(target: Record<string, unknown>, next: Record<string, unknown>): void {
-  for (const key of Object.keys(target)) if (!(key in next)) delete target[key];
-  Object.assign(target, next);
-}
 
 function text(value: string, details: Record<string, unknown> = {}) {
   return { content: [{ type: "text" as const, text: value }], details };
@@ -274,11 +268,9 @@ export function registerEnvoy(api: any, deps: PluginDeps): void {
         .action(async (opts: any) => {
           await runSetup({
             readConfig: () => api.runtime.config.current({ clone: true }),
-            writeConfig: async (next) => {
-              await api.runtime.config.mutateConfigFile({
-                afterWrite: { mode: "auto" },
-                mutate: (draft: any) => replaceInPlace(draft, next),
-              });
+            editConfig: async (edit) => {
+              const res = await api.runtime.config.mutateConfigFile({ afterWrite: { mode: "auto" }, mutate: (draft: any) => edit(draft) });
+              return res.result;
             },
             confirm: async (question) => {
               const rl = createInterface({ input: process.stdin, output: process.stdout });

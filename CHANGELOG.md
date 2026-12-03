@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2 (2026-12-02)
+
+- Fix: `openclaw envoy setup` now edits only the saved config. Before, it wrote back OpenClaw's runtime view, which
+  pinned about 15 default settings (for example `messages.queue` and `agents.defaults`) into `openclaw.json`. If you
+  ran setup with 0.3.0 or 0.3.1, compare your config with a backup and remove keys you did not set. (Adding any agent
+  makes OpenClaw itself write a few keys such as `agents.ownership` and `bindings`; those are expected.)
+
 ## 0.3.1 (2026-12-02)
 
 - Fix: 0.3.0 failed to load when installed from ClawHub ("Cannot find package 'typebox'"), because ClawHub

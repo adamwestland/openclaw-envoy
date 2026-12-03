@@ -161,9 +161,13 @@ export function planSetup(input: AnyConfig, options: SetupOptions): SetupPlan {
 }
 
 export type RunSetupDeps = {
+  /** OpenClaw's runtime view (defaults filled in). Used only to preview the changes. */
   readConfig(): AnyConfig;
-  /** Writes the new config in one edit. The host validates it first. */
-  writeConfig(next: AnyConfig): Promise<void>;
+  /**
+   * Runs `edit` on the saved config inside one config write and returns what `edit` returns.
+   * `edit` changes the draft in place; OpenClaw writes the draft and validates it first.
+   */
+  editConfig<T>(edit: (draft: AnyConfig) => T): Promise<T>;
   confirm(question: string): Promise<boolean>;
   fileExists(path: string): boolean;
   writeFile(path: string, content: string): void;
@@ -175,13 +179,14 @@ export type RunSetupDeps = {
 
 export async function runSetup(deps: RunSetupDeps): Promise<void> {
   const { options } = deps;
-  const plan = planSetup(deps.readConfig(), {
+  const planOptions: SetupOptions = {
     stateDir: deps.stateDir,
     giveTools: !options.noTools,
     ...(options.owner ? { owner: options.owner } : {}),
     ...(options.mainAgent ? { mainAgentId: options.mainAgent } : {}),
     ...(options.helperAgent ? { helperAgentId: options.helperAgent } : {}),
-  });
+  };
+  const plan = planSetup(deps.readConfig(), planOptions);
   if (plan.changes.length === 0) {
     deps.out("Envoy is already set up. Nothing to change.");
     return;
@@ -196,9 +201,14 @@ export async function runSetup(deps: RunSetupDeps): Promise<void> {
     deps.out("Nothing was changed.");
     return;
   }
-  await deps.writeConfig(plan.config);
-  if (plan.helperWorkspace) {
-    const path = `${plan.helperWorkspace}/AGENTS.md`;
+  // Plan again on the saved config, so nothing from the runtime view (its defaults) is written.
+  const applied = await deps.editConfig((draft) => {
+    const onSaved = planSetup(draft, planOptions);
+    replaceInPlace(draft, onSaved.config);
+    return onSaved;
+  });
+  if (applied.helperWorkspace) {
+    const path = `${applied.helperWorkspace}/AGENTS.md`;
     if (!deps.fileExists(path)) {
       deps.writeFile(path, deps.agentsTemplate);
       deps.out(`Wrote ${path}. Edit it to say who the envoy works for.`);
@@ -206,4 +216,10 @@ export async function runSetup(deps: RunSetupDeps): Promise<void> {
   }
   deps.out("Done. If your gateway does not reload config on its own, restart it.");
   deps.out('Then ask your agent, for example: "Use Envoy to ask this business on WhatsApp ..."');
+}
+
+/** Makes `target` hold exactly the keys and values of `next`. */
+export function replaceInPlace(target: Record<string, unknown>, next: Record<string, unknown>): void {
+  for (const key of Object.keys(target)) if (!(key in next)) delete target[key];
+  Object.assign(target, next);
 }
