@@ -437,3 +437,56 @@ describe("fail closed when accounts share an allowlist", () => {
     expect(host.config.channels.whatsapp.allowFrom).toEqual([OWNER]);
   });
 });
+
+describe("limits enforced at once, not only by the timer (ClawScan MCP05)", () => {
+  const capped = { ...settings, limits: { ...DEFAULT_LIMITS, maxHelperReplies: 2, maxMessagesPerChat: 6 } };
+  let e: Envoy;
+  const HELPER = "agent:envoy:whatsapp:direct:x";
+
+  beforeEach(async () => {
+    e = new Envoy(host, new StateStore(mkdtempSync(join(tmpdir(), "envoy-"))), capped);
+    await e.init();
+    await e.start(startArgs, OWNER_CALL);
+  });
+
+  it("closes the chat as soon as the envoy reaches the reply cap, and wakes the main agent", async () => {
+    await e.onOutboundSent({ channel: "whatsapp", to: BIZ, text: "a", success: true });
+    expect((await e.status()).open).toHaveLength(1);
+    await e.onOutboundSent({ channel: "whatsapp", to: BIZ, text: "b", success: true });
+    expect((await e.status()).open).toEqual([]);
+    expect(host.config.channels.whatsapp.allowFrom).toEqual([OWNER]);
+    expect(host.woken.join("\n")).toMatch(/2 replies/);
+  });
+
+  it("blocks an envoy send once the reply cap is reached, before any timer pass", async () => {
+    await e.onOutboundSent({ channel: "whatsapp", to: BIZ, text: "a", success: true });
+    expect(e.shouldCancelSend({ channel: "whatsapp", to: BIZ, sessionKey: HELPER })).toBe(false);
+    await e.onOutboundSent({ channel: "whatsapp", to: BIZ, text: "b", success: true });
+    expect(e.shouldCancelSend({ channel: "whatsapp", to: BIZ, sessionKey: HELPER })).toBe(true);
+  });
+
+  it("counts sends in flight, so parallel sends cannot pass the cap", () => {
+    expect(e.shouldCancelSend({ channel: "whatsapp", to: BIZ, sessionKey: HELPER })).toBe(false);
+    expect(e.shouldCancelSend({ channel: "whatsapp", to: BIZ, sessionKey: HELPER })).toBe(false);
+    expect(e.shouldCancelSend({ channel: "whatsapp", to: BIZ, sessionKey: HELPER })).toBe(true);
+  });
+
+  it("frees a reserved slot when a send fails", async () => {
+    expect(e.shouldCancelSend({ channel: "whatsapp", to: BIZ, sessionKey: HELPER })).toBe(false);
+    expect(e.shouldCancelSend({ channel: "whatsapp", to: BIZ, sessionKey: HELPER })).toBe(false);
+    await e.onOutboundSent({ channel: "whatsapp", to: BIZ, text: "a", success: false });
+    expect(e.shouldCancelSend({ channel: "whatsapp", to: BIZ, sessionKey: HELPER })).toBe(false);
+  });
+
+  it("closes the chat as soon as it reaches the message cap", async () => {
+    for (let i = 0; i < 5; i++) await e.onInbound({ channel: "whatsapp", from: BIZ, text: `m${i}` });
+    expect((await e.status()).open).toEqual([]);
+    expect(host.woken.join("\n")).toMatch(/6 messages/);
+  });
+
+  it("blocks sends and gives the envoy NO_REPLY once the chat is past its maximum age", () => {
+    host.advance(15 * 24 * 60);
+    expect(e.shouldCancelSend({ channel: "whatsapp", to: BIZ, sessionKey: HELPER })).toBe(true);
+    expect(e.helperContextFor({ agentId: "envoy", channel: "whatsapp", senderId: BIZ })).not.toContain("full blood panel");
+  });
+});

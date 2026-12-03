@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3 (2026-12-03)
+
+- Fix: limits are enforced at once, not only by the 60-second timer (ClawScan MCP05). The reply cap is exact
+  (with a cap of 15, the 16th envoy reply is blocked). The send guard blocks envoy sends to a chat at its reply cap,
+  message cap or maximum age, and counts sends still in flight so parallel sends cannot pass the cap. A chat closes
+  the moment it reaches a limit, and the envoy gets NO_REPLY for it. The timer stays as cleanup.
+
 ## 0.3.2 (2026-12-02)
 
 - Fix: `openclaw envoy setup` now edits only the saved config. Before, it wrote back OpenClaw's runtime view, which

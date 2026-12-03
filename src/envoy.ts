@@ -5,6 +5,7 @@ import {
   DEFAULT_LIMITS,
   dueActions,
   findChat,
+  limitReached,
   markNotified,
   openChats,
   recordInbound,
@@ -84,6 +85,8 @@ export class Envoy {
   private state: EnvoyState | undefined;
   /** First-message texts sent by Envoy itself, so their echo in message_sent is not counted as a helper reply. */
   private pendingEcho = new Map<string, string[]>();
+  /** Envoy sends allowed by the send guard but not yet reported sent or failed, per chat. */
+  private inFlight = new Map<string, number>();
 
   constructor(
     private readonly host: Host,
@@ -270,17 +273,34 @@ export class Envoy {
   async onInbound(event: { channel: string; accountId?: string; from: string; text: string }): Promise<void> {
     if (event.channel !== CHANNEL) return;
     const from = safeNumber(event.from);
-    if (!from || !this.chatOn(from, event.accountId)) return;
+    const chat = from ? this.chatOn(from, event.accountId) : undefined;
+    if (!from || !chat) return;
     await this.update((s) => recordInbound(s, from, event.text, this.host.now(), this.limits));
+    await this.closeIfLimitReached(chat.key);
   }
 
   async onOutboundSent(event: { channel: string; accountId?: string; to: string; text: string; success: boolean }): Promise<void> {
-    if (event.channel !== CHANNEL || !event.success) return;
+    if (event.channel !== CHANNEL) return;
     const to = safeNumber(event.to);
     const chat = to ? this.chatOn(to, event.accountId) : undefined;
     if (!to || !chat) return;
-    if (this.consumeEcho(chat.key, event.text)) return;
+    if (event.success && this.consumeEcho(chat.key, event.text)) return;
+    const reserved = this.inFlight.get(chat.key) ?? 0;
+    if (reserved > 0) this.inFlight.set(chat.key, reserved - 1);
+    if (!event.success) return;
     await this.update((s) => recordOutbound(s, to, event.text, this.host.now(), {}, this.limits));
+    await this.closeIfLimitReached(chat.key);
+  }
+
+  /** Closes an open chat at once when it has reached a hard limit, and tells the main agent why. */
+  private async closeIfLimitReached(key: string): Promise<void> {
+    const chat = this.current().chats[key];
+    if (!chat || chat.status !== "open") return;
+    const reason = limitReached(chat, this.limits, this.host.now());
+    if (!reason) return;
+    this.inFlight.delete(key);
+    await this.close(key, reason);
+    await this.host.wake(closedNotice(chat, reason, this.limits));
   }
 
   /** System context for the helper agent's turn, or undefined for any other agent. */
@@ -288,20 +308,33 @@ export class Envoy {
     if (ctx.agentId !== this.settings.helperAgentId) return undefined;
     const sender = ctx.senderId ? safeNumber(ctx.senderId) : undefined;
     const chat = ctx.channel === CHANNEL && sender ? this.chatOn(sender, ctx.accountId) : undefined;
-    if (!chat) return "This conversation has no open Envoy chat. Reply exactly NO_REPLY and do nothing else.";
+    if (!chat || limitReached(chat, this.limits, this.host.now())) {
+      return "This conversation has no open Envoy chat. Reply exactly NO_REPLY and do nothing else.";
+    }
     return helperContext(chat);
   }
 
   /**
    * True when a send must be blocked: the helper writing to a number with no open chat on that account,
-   * or anyone writing to a closed chat's number on that chat's account.
+   * to a chat at a hard limit or out of reply budget (sends in flight count), or anyone writing to a closed chat.
    */
   shouldCancelSend(event: { channel: string; accountId?: string; to: string; sessionKey?: string }): boolean {
     if (event.channel !== CHANNEL) return false;
     const to = safeNumber(event.to);
     if (!to) return false;
-    if (this.chatOn(to, event.accountId)) return false;
     const isHelper = (event.sessionKey ?? "").startsWith(`agent:${this.settings.helperAgentId}:`);
+    const open = this.chatOn(to, event.accountId);
+    if (open) {
+      if (!isHelper) return false;
+      if (limitReached(open, this.limits, this.host.now())) {
+        void this.closeIfLimitReached(open.key).catch((e) => this.host.log.warn(`Envoy close failed: ${String(e)}`));
+        return true;
+      }
+      const reserved = this.inFlight.get(open.key) ?? 0;
+      if (open.helperReplies + reserved >= this.limits.maxHelperReplies) return true;
+      this.inFlight.set(open.key, reserved + 1);
+      return false;
+    }
     if (isHelper) return true;
     return Boolean(this.chatOn(to, event.accountId, true));
   }

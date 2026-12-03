@@ -3,6 +3,7 @@ import {
   DEFAULT_LIMITS,
   dueActions,
   emptyState,
+  limitReached,
   findChat,
   markNotified,
   recordInbound,
@@ -139,14 +140,13 @@ describe("dueActions", () => {
     expect(dueActions(state, DEFAULT_LIMITS, minutes(82))).toEqual([{ kind: "notify-quiet", key: "+525512345678" }]);
   });
 
-  it("closes the chat when the helper goes over the reply cap", () => {
+  it("closes the chat when the helper reaches the reply cap exactly (ClawScan MCP05: off by one)", () => {
     let state = recordInbound(sent(), "+525512345678", "Sí", minutes(1));
     const limits = { ...DEFAULT_LIMITS, maxHelperReplies: 2 };
     state = recordOutbound(state, "+525512345678", "a", minutes(2));
+    expect(dueActions(state, limits, minutes(2))).toEqual([]);
     state = recordOutbound(state, "+525512345678", "b", minutes(3));
-    expect(dueActions(state, limits, minutes(3))).toEqual([]);
-    state = recordOutbound(state, "+525512345678", "c", minutes(4));
-    expect(dueActions(state, limits, minutes(4))).toEqual([{ kind: "close", key: "+525512345678", reason: "reply-cap" }]);
+    expect(dueActions(state, limits, minutes(3))).toEqual([{ kind: "close", key: "+525512345678", reason: "reply-cap" }]);
   });
 
   it("ignores closed chats", () => {
@@ -221,5 +221,20 @@ describe("bounded transcripts (ClawScan MCP05)", () => {
     }
     const closed = [...Object.values(state.chats).filter((c) => c.status === "closed"), ...state.closed];
     expect(closed.map((c) => c.number).sort()).toEqual(["+14165550103", "+14165550104", "+14165550105"]);
+  });
+});
+
+describe("limitReached", () => {
+  it("names the limit an open chat has reached, or nothing", () => {
+    const limits = { ...DEFAULT_LIMITS, maxHelperReplies: 1, maxMessagesPerChat: 3 };
+    let { state } = startChat(emptyState(), input(), limits, T0);
+    state = recordOutbound(state, "+525512345678", "Hola", T0, { first: true }, limits);
+    const chat = () => findChat(state, "+525512345678")!;
+    expect(limitReached(chat(), limits, minutes(1))).toBeUndefined();
+    state = recordOutbound(state, "+525512345678", "a", minutes(1), {}, limits);
+    expect(limitReached(chat(), limits, minutes(1))).toBe("reply-cap");
+    expect(limitReached(chat(), { ...limits, maxHelperReplies: 9 }, minutes(15 * 24 * 60))).toBe("max-age");
+    state = recordInbound(state, "+525512345678", "x", minutes(2), limits);
+    expect(limitReached(chat(), { ...limits, maxHelperReplies: 9 }, minutes(2))).toBe("message-cap");
   });
 });

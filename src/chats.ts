@@ -223,20 +223,21 @@ function pruneClosed(input: EnvoyState, limits: Limits): EnvoyState {
   return state;
 }
 
+/** The hard limit an open chat has reached, if any. Checked on every send and message, and by the timer. */
+export function limitReached(chat: Chat, limits: Limits, now: Date): "reply-cap" | "message-cap" | "max-age" | undefined {
+  if (chat.helperReplies >= limits.maxHelperReplies) return "reply-cap";
+  if (chat.messages.length >= limits.maxMessagesPerChat) return "message-cap";
+  if (now.getTime() - Date.parse(chat.startedAt) > limits.maxChatDays * 86_400_000) return "max-age";
+  return undefined;
+}
+
 export function dueActions(state: EnvoyState, limits: Limits, now: Date): DueAction[] {
   const actions: DueAction[] = [];
   for (const chat of openChats(state)) {
     const close = (reason: CloseReason) => actions.push({ kind: "close", key: chat.key, reason });
-    if (chat.helperReplies > limits.maxHelperReplies) {
-      close("reply-cap");
-      continue;
-    }
-    if (chat.messages.length >= limits.maxMessagesPerChat) {
-      close("message-cap");
-      continue;
-    }
-    if (now.getTime() - Date.parse(chat.startedAt) > limits.maxChatDays * 86_400_000) {
-      close("max-age");
+    const hard = limitReached(chat, limits, now);
+    if (hard) {
+      close(hard);
       continue;
     }
     const theirs = chat.messages.filter((m) => m.from === "them");
