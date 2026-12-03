@@ -19,9 +19,10 @@ Now I tell my agent which apartment I'm interested in and what I want to know: t
 
 The envoy works on a **mission**. Each mission has fixed rules. This version has one mission:
 
-| Mission | The envoy may | The envoy may not |
-|---|---|---|
-| `research` | Ask the brief's questions. Share only what the brief lists. | Agree to anything, book, pay, sign up, open links or share your other details. |
+**`research`**
+
+- The envoy may ask the brief's questions and share only what the brief lists.
+- The envoy may not agree to anything, book, pay, sign up, open links or share your other details.
 
 More missions (for example deliver, quotes, book, negotiate) need their own design and rules first.
 
@@ -53,6 +54,8 @@ More missions (for example deliver, quotes, book, negotiate) need their own desi
 5. A timer wakes your main agent when the business replied and the chat has been quiet for 20 minutes,
    and closes chats that hit a limit.
 6. `envoy_stop` removes the route and keeps the transcript.
+
+### Numbers in two forms
 
 WhatsApp knows some numbers in two forms (Mexico +52 and +521, Argentina +54 and +549, Brazil with and without
 the ninth digit). Envoy routes both forms, so a reply from either form arrives. You can add more countries in config.
@@ -180,7 +183,7 @@ and the host provides them at runtime.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately: see [SECURITY.md](SECURITY.md).
+See [CONTRIBUTING.md](https://github.com/adamwestland/openclaw-envoy/blob/main/CONTRIBUTING.md). Report security problems privately: see [SECURITY.md](https://github.com/adamwestland/openclaw-envoy/blob/main/SECURITY.md).
 
 ## License
 

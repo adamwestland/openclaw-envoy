@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased (0.2.4)
+
+- README: the research mission is a list instead of a narrow table, number forms have their own heading,
+  and the contributing and security links point to GitHub so they work on ClawHub.
+
 ## 0.2.3 (2026-12-02)
 
 - Fix: Envoy only adds a business to an allowlist that admits exactly one WhatsApp account. A default-account
