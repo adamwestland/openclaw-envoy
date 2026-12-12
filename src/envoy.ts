@@ -359,6 +359,24 @@ export class Envoy {
     if (closed) await this.host.wake(closedNotice(closed.chat, closed.reason, this.limits));
   }
 
+  /**
+   * Records their message from the envoy's own turn. Some hosts never send message_received to plugins
+   * (OpenClaw 12.8 WhatsApp sends it only when pluginHooks.messageReceived is on), but the envoy always runs
+   * for each message routed to it. A rebuilt turn (same id) and a message already recorded by message_received
+   * are not counted twice.
+   */
+  async onHelperTurn(turn: { agentId?: string; channel?: string; accountId?: string; senderId?: string; text?: string; messageId?: string }): Promise<void> {
+    if (turn.agentId !== this.settings.helperAgentId || turn.channel !== CHANNEL) return;
+    const text = (turn.text ?? "").trim();
+    if (!text) return;
+    await this.refresh();
+    const from = turn.senderId ? safeNumber(turn.senderId) : undefined;
+    const chat = from ? this.chatOn(from, turn.accountId) : undefined;
+    if (!from || !chat) return;
+    await this.update((s) => recordInbound(s, from, text, this.host.now(), this.limits, { turnId: turn.messageId }));
+    await this.closeIfLimitReached(chat.key);
+  }
+
   /** System context for the helper agent's turn, or undefined for any other agent. */
   helperContextFor(ctx: { agentId?: string; channel?: string; accountId?: string; senderId?: string }): string | undefined {
     if (ctx.agentId !== this.settings.helperAgentId) return undefined;
@@ -370,10 +388,6 @@ export class Envoy {
     return helperContext(chat);
   }
 
-  /**
-   * True when a send must be blocked: the helper writing to a number with no open chat on that account,
-   * to a chat at a hard limit or out of reply budget (sends in flight count), or anyone writing to a closed chat.
-   */
   /**
    * The envoy's message with the gateway's reply prefix (for example "[Nell]") removed, or undefined to leave it.
    * The prefix names the owner's assistant, and the business must not see it.
@@ -397,6 +411,10 @@ export class Envoy {
     return undefined;
   }
 
+  /**
+   * True when a send must be blocked: the helper writing to a number with no open chat on that account,
+   * to a chat at a hard limit or out of reply budget (sends in flight count), or anyone writing to a closed chat.
+   */
   shouldCancelSend(event: { channel: string; accountId?: string; to: string; sessionKey?: string }): boolean {
     if (event.channel !== CHANNEL) return false;
     const to = safeNumber(event.to);

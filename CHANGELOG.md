@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.6 (2026-12-12)
+
+Fixes from the second WhatsApp test, on OpenClaw 2026.12.8.
+
+- Fix: Envoy still saved none of the business's replies. OpenClaw 12.8's WhatsApp channel sends message_received to
+  plugins only when `channels.whatsapp.pluginHooks.messageReceived` is on, and it is off by default. Envoy now
+  records their message from the envoy's own turn, which runs for every message routed to it. A rebuilt turn, or a
+  message message_received already recorded, is not counted twice. Envoy does not turn on the WhatsApp setting,
+  because that would send every WhatsApp message to every plugin.
+- Fix: the envoy remembered an earlier chat with the same number ("Hi again"). OpenClaw keeps one conversation per
+  number. The envoy is now told when its chat started, and to ignore and not mention anything from before.
+
 ## 0.3.5 (2026-12-12)
 
 - Fix: two chats started at the same moment could overwrite each other's saved state, leaving a business number

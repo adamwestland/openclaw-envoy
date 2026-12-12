@@ -2,7 +2,7 @@
 
 Send an AI envoy to chat with a business for you on WhatsApp.
 
-> **Early release (0.3.5).** All guardrails have unit tests, and the plugin loads on OpenClaw 2026.9.37 to 2026.12.8.
+> **Early release (0.3.6).** All guardrails have unit tests, and the plugin loads on OpenClaw 2026.9.37 to 2026.12.8.
 > One end-to-end WhatsApp test has run (on 2026.12.8), and 0.3.4 and later fix what it found. Please report problems as GitHub issues.
 
 You tell your agent what you want to know. With your yes, it sends an envoy: a separate, tool-less agent
@@ -50,7 +50,7 @@ More missions (for example deliver, quotes, book, negotiate) need their own desi
    The WhatsApp channel reads these from the live config on every message.
 2. Envoy sends the first message, word for word.
 3. On each envoy turn, Envoy adds the mission rules and the brief to the envoy's system context.
-4. Envoy records the chat itself (`message_received`, `message_sent`).
+4. Envoy records the chat itself: their messages from each envoy turn (and `message_received` where the host sends it), the envoy's from `message_sent`.
 5. A timer wakes your main agent when the business replied and the chat has been quiet for 20 minutes,
    and closes chats that hit a limit.
 6. `envoy_stop` removes the route and keeps the transcript.

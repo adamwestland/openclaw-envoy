@@ -278,6 +278,19 @@ describe("registerEnvoy", () => {
     expect(await f.hooks.message_sending({ to: BIZ, content: "¿Precio?" }, helper)).toBeUndefined();
   });
 
+  it("records the business's message from the envoy's turn, without message_received", async () => {
+    const f = fakeApi();
+    registerEnvoy(f.api, fakeDeps());
+    await ready(f);
+    await tool(f, "envoy_start").execute("id", startParams);
+    await f.hooks.before_prompt_build(
+      { prompt: "wrapped", currentUserMessage: "Son 50 pesos la visita.", currentUserMessageId: "m1", messages: [] },
+      { agentId: "envoy", channel: "whatsapp", senderId: BIZ },
+    );
+    const result = await tool(f, "envoy_result").execute("id", { number: BIZ });
+    expect(result.content[0].text).toContain("Son 50 pesos la visita.");
+  });
+
   it("refuses envoy_start from a turn that is not the owner's", async () => {
     const f = fakeApi();
     registerEnvoy(f.api, fakeDeps());

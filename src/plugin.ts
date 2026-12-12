@@ -329,9 +329,11 @@ export function registerEnvoy(api: any, deps: PluginDeps): void {
     return content === undefined ? undefined : { content };
   });
 
-  api.on("before_prompt_build", async (_event: any, ctx: any) => {
+  api.on("before_prompt_build", async (event: any, ctx: any) => {
     if (!settings || ctx?.agentId !== settings.helperAgentId) return undefined;
     const e = await getEnvoy();
+    const text = typeof event?.currentUserMessage === "string" ? event.currentUserMessage : String(event?.prompt ?? "");
+    await e.onHelperTurn({ agentId: ctx.agentId, channel: ctx.channel, accountId: ctx.accountId, senderId: ctx.senderId, text, messageId: event?.currentUserMessageId });
     const context = e.helperContextFor({ agentId: ctx.agentId, channel: ctx.channel, accountId: ctx.accountId, senderId: ctx.senderId });
     return context ? { appendSystemContext: context, toolsAllow: [] } : undefined;
   });

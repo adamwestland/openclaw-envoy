@@ -635,3 +635,53 @@ describe("lifecycle operations run one at a time (ClawScan CWE-362, 0.3.4)", () 
     expect(host.config.bindings).toHaveLength(1);
   });
 });
+
+describe("their messages are recorded from the envoy's own turn (OpenClaw 12.8 WhatsApp, live test 2026-12-12)", () => {
+  const turn = (text: string, id?: string, extra: any = {}) => ({ agentId: "envoy", channel: "whatsapp", senderId: BIZ, text, messageId: id, ...extra });
+
+  beforeEach(async () => {
+    await envoy.start(startArgs, OWNER_CALL);
+  });
+
+  it("records the business's message when the envoy runs for it", async () => {
+    await envoy.onHelperTurn(turn("Sí, 900 pesos.", "m1"));
+    expect(await envoy.result(BIZ)).toContain("Sí, 900 pesos.");
+    expect((await envoy.status(OWNER_CALL)).open[0]!.messages.filter((m) => m.from === "them")).toHaveLength(1);
+  });
+
+  it("records a message once when OpenClaw rebuilds the same turn", async () => {
+    await envoy.onHelperTurn(turn("Sí, 900 pesos.", "m1"));
+    await envoy.onHelperTurn(turn("Sí, 900 pesos.", "m1"));
+    expect((await envoy.status(OWNER_CALL)).open[0]!.messages.filter((m) => m.from === "them")).toHaveLength(1);
+  });
+
+  it("does not count a message twice when the host also sends message_received", async () => {
+    await envoy.onInbound({ channel: "whatsapp", from: BIZ, text: "Sí, 900 pesos." });
+    await envoy.onHelperTurn(turn("Sí, 900 pesos.", "m1"));
+    expect((await envoy.status(OWNER_CALL)).open[0]!.messages.filter((m) => m.from === "them")).toHaveLength(1);
+  });
+
+  it("does not count a message twice when one hook sees it wrapped in extra text", async () => {
+    await envoy.onInbound({ channel: "whatsapp", from: BIZ, text: "Sí, 900 pesos." });
+    await envoy.onHelperTurn(turn("[WhatsApp +52 55 1234 5678] Sí, 900 pesos."));
+    await envoy.onHelperTurn(turn("[WhatsApp +52 55 1234 5678] Otra pregunta.", "m2"));
+    await envoy.onInbound({ channel: "whatsapp", from: BIZ, text: "Otra pregunta." });
+    const theirs = (await envoy.status(OWNER_CALL)).open[0]!.messages.filter((m) => m.from === "them");
+    expect(theirs.map((m) => m.text)).toEqual(["Sí, 900 pesos.", "[WhatsApp +52 55 1234 5678] Otra pregunta."]);
+  });
+
+  it("keeps a new message that only starts like the last one", async () => {
+    await envoy.onHelperTurn(turn("ok", "m1"));
+    await envoy.onHelperTurn(turn("ok, see you then", "m2"));
+    const theirs = (await envoy.status(OWNER_CALL)).open[0]!.messages.filter((m) => m.from === "them");
+    expect(theirs.map((m) => m.text)).toEqual(["ok", "ok, see you then"]);
+  });
+
+  it("ignores other agents, other accounts, empty text and numbers with no open chat", async () => {
+    await envoy.onHelperTurn(turn("x", "a", { agentId: "main" }));
+    await envoy.onHelperTurn(turn("x", "b", { accountId: "work" }));
+    await envoy.onHelperTurn(turn("", "c"));
+    await envoy.onHelperTurn(turn("x", "d", { senderId: "+447700900123" }));
+    expect((await envoy.status(OWNER_CALL)).open[0]!.messages.filter((m) => m.from === "them")).toHaveLength(0);
+  });
+});

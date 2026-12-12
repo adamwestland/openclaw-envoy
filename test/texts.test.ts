@@ -28,6 +28,13 @@ function chatWith(theirText = "Sí, cuesta 900 pesos."): Chat {
 }
 
 describe("helperContext", () => {
+  it("tells the envoy that the chat starts now and earlier messages belong to another chat (live test, 2026-12-12)", () => {
+    const text = helperContext(chatWith());
+    expect(text).toMatch(/started at/i);
+    expect(text).toMatch(/ignore every message from before/i);
+  });
+
+
   it("gives the helper the mission rules, the brief and the first message", () => {
     const text = helperContext(chatWith());
     expect(text).toContain(MISSIONS.research!.rules);

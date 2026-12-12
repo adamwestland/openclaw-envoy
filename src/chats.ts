@@ -41,6 +41,8 @@ export const DEFAULT_LIMITS: Limits = {
 export type ChatMessage = { from: "envoy" | "them"; at: string; text: string };
 
 export type Chat = {
+  /** Envoy turn ids already recorded, so a rebuilt turn is not recorded twice. */
+  seenTurnIds?: string[];
   key: string;
   number: string;
   forms: string[];
@@ -173,10 +175,36 @@ function bounded(text: string, limits: Limits): string {
   return `${text.slice(0, limits.maxMessageChars)} [cut: ${text.length - limits.maxMessageChars} more characters]`;
 }
 
-export function recordInbound(state: EnvoyState, number: string, text: string, now: Date, limits: Limits = DEFAULT_LIMITS): EnvoyState {
+/** A message from them with the same text this close in time is the same message seen by a second hook. */
+const SAME_MESSAGE_MS = 10 * 60_000;
+const MAX_TURN_IDS = 50;
+
+/** True when `outer` is `inner` with a bracketed header in front, for example "[WhatsApp +52…] Hola". */
+function wraps(outer: string, inner: string): boolean {
+  if (!inner || outer.length <= inner.length || !outer.endsWith(inner)) return false;
+  const head = outer.slice(0, outer.length - inner.length).trim();
+  return head.startsWith("[") && head.endsWith("]");
+}
+
+export function recordInbound(
+  state: EnvoyState,
+  number: string,
+  text: string,
+  now: Date,
+  limits: Limits = DEFAULT_LIMITS,
+  options: { turnId?: string } = {},
+): EnvoyState {
   return withOpenChat(state, number, (chat) => {
+    const seen = chat.seenTurnIds ?? [];
+    if (options.turnId && seen.includes(options.turnId)) return;
+    if (options.turnId) chat.seenTurnIds = [...seen, options.turnId].slice(-MAX_TURN_IDS);
+    const stored = bounded(text, limits);
+    const last = [...chat.messages].reverse().find((m) => m.from === "them");
+    // The same message seen by two hooks, one of which may wrap it in extra text (a sender line, a timestamp).
+    const same = last && (last.text === stored || wraps(stored, last.text) || wraps(last.text, stored));
+    if (last && same && now.getTime() - Date.parse(last.at) < SAME_MESSAGE_MS) return;
     if (chat.messages.length >= limits.maxMessagesPerChat) return;
-    chat.messages.push({ from: "them", at: now.toISOString(), text: bounded(text, limits) });
+    chat.messages.push({ from: "them", at: now.toISOString(), text: stored });
   });
 }
 
