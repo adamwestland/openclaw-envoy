@@ -2,8 +2,8 @@
 
 Send an AI envoy to chat with a business for you on WhatsApp.
 
-> **Early release (0.3.3).** All guardrails have unit tests, and the plugin loads on OpenClaw 2026.9.37 to 2026.12.1.
-> The first end-to-end WhatsApp test is still to come. Please report problems as GitHub issues.
+> **Early release (0.3.4).** All guardrails have unit tests, and the plugin loads on OpenClaw 2026.9.37 to 2026.12.8.
+> One end-to-end WhatsApp test has run (on 2026.12.8), and 0.3.4 fixes what it found. Please report problems as GitHub issues.
 
 You tell your agent what you want to know. With your yes, it sends an envoy: a separate, tool-less agent
 that messages the business, asks the questions in the brief, and collects the answers. When the business
@@ -28,7 +28,7 @@ More missions (for example deliver, quotes, book, negotiate) need their own desi
 
 ## Safety
 
-- **Your yes, quoted.** `envoy_start` needs the approval quoted: who, where, when and the words.
+- **Your yes, quoted.** Your agent shows you the exact first message and waits for your yes to it. Asking it to use Envoy is not the yes. `envoy_start` needs the approval quoted: who, where, when and the words.
 - **Only you can start one.** `envoy_start` refuses unless OpenClaw marks the turn as coming from the owner.
 - **Only you can read or stop them.** Every tool refuses a turn from someone else. A turn with no sender (the
   timer waking your agent) can still read and stop chats. Dashboard calls need the operator read or write grant.

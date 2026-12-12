@@ -490,3 +490,86 @@ describe("limits enforced at once, not only by the timer (ClawScan MCP05)", () =
     expect(e.helperContextFor({ agentId: "envoy", channel: "whatsapp", senderId: BIZ })).not.toContain("full blood panel");
   });
 });
+
+describe("several plugin copies in one gateway share the state (OpenClaw 12.8 live test, 2026-12-12)", () => {
+  it("a copy loaded before the chat started still records their messages", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "envoy-"));
+    const tools = new Envoy(host, new StateStore(dir), settings);
+    const ingress = new Envoy(host, new StateStore(dir), settings);
+    await tools.init();
+    await ingress.init();
+    await tools.start(startArgs, OWNER_CALL);
+    await ingress.onInbound({ channel: "whatsapp", from: BIZ, text: "Sí, 900 pesos." });
+    expect(await tools.result(BIZ)).toContain("Sí, 900 pesos.");
+  });
+
+  it("a stale copy sees the chat for the brief and the send guard after refresh", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "envoy-"));
+    const tools = new Envoy(host, new StateStore(dir), settings);
+    const other = new Envoy(host, new StateStore(dir), settings);
+    await tools.init();
+    await other.init();
+    await tools.start(startArgs, OWNER_CALL);
+    await other.refresh();
+    expect(other.helperContextFor({ agentId: "envoy", channel: "whatsapp", senderId: BIZ })).toContain("full blood panel");
+    expect(other.shouldCancelSend({ channel: "whatsapp", to: BIZ, sessionKey: "agent:envoy:whatsapp:direct:" + BIZ })).toBe(false);
+  });
+
+  it("a stale copy does not undo another copy's changes when it writes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "envoy-"));
+    const tools = new Envoy(host, new StateStore(dir), settings);
+    const other = new Envoy(host, new StateStore(dir), settings);
+    await tools.init();
+    await other.init();
+    await tools.start(startArgs, OWNER_CALL);
+    await other.onOutboundSent({ channel: "whatsapp", to: BIZ, text: "¿Necesito cita?", success: true });
+    await tools.refresh();
+    const chat = (await tools.status(OWNER_CALL)).open[0]!;
+    expect(chat.helperReplies).toBe(1);
+  });
+});
+
+describe("in-flight sends are shared by every plugin copy", () => {
+  it("a send reserved in one copy is freed when another copy reports it sent", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "envoy-"));
+    const limits = { ...DEFAULT_LIMITS, maxHelperReplies: 2 };
+    const a = new Envoy(host, new StateStore(dir), { ...settings, limits });
+    const b = new Envoy(host, new StateStore(dir), { ...settings, limits });
+    await a.init();
+    await b.init();
+    await a.start(startArgs, OWNER_CALL);
+    await b.refresh();
+    const send = { channel: "whatsapp", to: BIZ, sessionKey: "agent:envoy:whatsapp:direct:" + BIZ };
+    expect(a.shouldCancelSend(send)).toBe(false);
+    await b.onOutboundSent({ channel: "whatsapp", to: BIZ, text: "uno", success: true });
+    await a.refresh();
+    expect(a.shouldCancelSend(send)).toBe(false);
+    await b.onOutboundSent({ channel: "whatsapp", to: BIZ, text: "dos", success: true });
+    await a.refresh();
+    expect(a.shouldCancelSend(send)).toBe(true);
+  });
+});
+
+describe("the gateway's reply prefix never reaches the business (live test, 2026-12-12)", () => {
+  const helperSend = (content: string) => ({ channel: "whatsapp", to: BIZ, sessionKey: "agent:envoy:whatsapp:direct:" + BIZ, content });
+
+  beforeEach(async () => {
+    host.config.messages = { responsePrefix: "[Nell]" };
+    host.config.channels.whatsapp.responsePrefix = "[Nell]";
+    await envoy.start(startArgs, OWNER_CALL);
+  });
+
+  it("removes a configured prefix from the envoy's messages", () => {
+    expect(envoy.cleanOutgoing(helperSend("[Nell] ¿Cuánto cuesta?"))).toBe("¿Cuánto cuesta?");
+  });
+
+  it("uses the account's own prefix when it has one", () => {
+    host.config.channels.whatsapp.accounts = { default: { responsePrefix: "[Bot]" } };
+    expect(envoy.cleanOutgoing(helperSend("[Bot] Hola"))).toBe("Hola");
+  });
+
+  it("leaves text without the prefix, and other agents' messages, alone", () => {
+    expect(envoy.cleanOutgoing(helperSend("Hola"))).toBeUndefined();
+    expect(envoy.cleanOutgoing({ ...helperSend("[Nell] Hola"), sessionKey: "agent:main:whatsapp:direct:" + OWNER, to: OWNER })).toBeUndefined();
+  });
+});

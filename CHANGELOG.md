@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.4 (2026-12-12)
+
+Fixes from the first end-to-end WhatsApp test, on OpenClaw 2026.12.8.
+
+- Fix: Envoy saved none of the business's replies. OpenClaw 12.8 can load several copies of a plugin in one
+  gateway, and the copy that receives incoming messages kept the state it loaded at startup, before the chat
+  existed. Every copy now rereads the state file when another copy changed it, and updates to the file run one at a
+  time across copies. Sends in flight are counted across copies too, so the reply cap is not reached early.
+- Fix: the gateway's reply prefix (for example "[Nell]") reached the business on the envoy's replies and gave away
+  the assistant's name. Envoy now removes the configured prefix from the envoy's messages. Replies to the owner keep it.
+- The `envoy_start` description now tells the agent to show the owner the exact first message and wait for a yes to
+  it. A request to use Envoy is not the yes.
+
 ## 0.3.3 (2026-12-03)
 
 - Fix: limits are enforced at once, not only by the 60-second timer (ClawScan MCP05). The reply cap is exact

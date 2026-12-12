@@ -209,6 +209,14 @@ describe("registerEnvoy", () => {
     expect(f.services).toHaveLength(1);
   });
 
+  it("tells the agent to show the first message and wait for the owner's yes to it (live test, 2026-12-12)", () => {
+    const f = fakeApi();
+    registerEnvoy(f.api, fakeDeps());
+    const start = tool(f, "envoy_start", { agentId: "main", senderIsOwner: true });
+    expect(start.description).toMatch(/show the owner the exact first message/i);
+    expect(start.description).toMatch(/request to use Envoy is not the yes/i);
+  });
+
   it("never gives the tools to the helper agent", () => {
     const f = fakeApi();
     registerEnvoy(f.api, fakeDeps());
@@ -257,6 +265,17 @@ describe("registerEnvoy", () => {
 
     const cancel = await f.hooks.message_sending({ to: BIZ, content: "late" }, { channelId: "whatsapp", sessionKey: "agent:main:main" });
     expect(cancel).toEqual({ cancel: true, cancelReason: expect.stringMatching(/envoy/i) });
+  });
+
+  it("removes the gateway's reply prefix from the envoy's messages to the business", async () => {
+    const f = fakeApi();
+    f.config.messages = { ...(f.config.messages ?? {}), responsePrefix: "[Bot]" };
+    registerEnvoy(f.api, fakeDeps());
+    await ready(f);
+    await tool(f, "envoy_start").execute("id", startParams);
+    const helper = { channelId: "whatsapp", sessionKey: "agent:envoy:whatsapp:direct:" + BIZ };
+    expect(await f.hooks.message_sending({ to: BIZ, content: "[Bot] ¿Precio?" }, helper)).toEqual({ content: "¿Precio?" });
+    expect(await f.hooks.message_sending({ to: BIZ, content: "¿Precio?" }, helper)).toBeUndefined();
   });
 
   it("refuses envoy_start from a turn that is not the owner's", async () => {

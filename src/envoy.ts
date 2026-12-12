@@ -80,13 +80,23 @@ export type StartArgs = {
 };
 
 const CHANNEL = "whatsapp" as const;
+const IN_FLIGHT_KEY = Symbol.for("openclaw-envoy.in-flight");
 
 export class Envoy {
   private state: EnvoyState | undefined;
   /** First-message texts sent by Envoy itself, so their echo in message_sent is not counted as a helper reply. */
   private pendingEcho = new Map<string, string[]>();
-  /** Envoy sends allowed by the send guard but not yet reported sent or failed, per chat. */
-  private inFlight = new Map<string, number>();
+  /**
+   * Envoy sends allowed by the send guard but not yet reported sent or failed, per chat. Shared by every plugin
+   * copy in the process: the send guard and the sent report can run in different copies.
+   */
+  private get inFlight(): Map<string, number> {
+    const g = globalThis as Record<symbol, Map<string, Map<string, number>> | undefined>;
+    const all = (g[IN_FLIGHT_KEY] ??= new Map());
+    let mine = all.get(this.store.path);
+    if (!mine) all.set(this.store.path, (mine = new Map()));
+    return mine;
+  }
 
   constructor(
     private readonly host: Host,
@@ -104,6 +114,15 @@ export class Envoy {
 
   async init(): Promise<void> {
     this.state = await this.store.load();
+  }
+
+  /**
+   * Rereads the state file when another plugin copy changed it. OpenClaw can load several copies of the plugin
+   * in one gateway (12.8 does), so the in-memory state can be stale. Call it before any read.
+   */
+  async refresh(): Promise<void> {
+    const changed = await this.store.loadIfChanged();
+    if (changed) this.state = changed;
   }
 
   private current(): EnvoyState {
@@ -161,6 +180,7 @@ export class Envoy {
   }
 
   async start(args: StartArgs, caller: Caller): Promise<Chat> {
+    await this.refresh();
     this.requireOwner(caller);
     const number = normalizeNumber(args.number, { allowedCountryCodes: this.settings.allowedCountryCodes });
     const forms = numberForms(number, this.rules);
@@ -208,12 +228,14 @@ export class Envoy {
   }
 
   async status(caller: Caller = {}): Promise<{ open: Chat[] }> {
+    await this.refresh();
     this.assertCaller(caller);
     return { open: openChats(this.current()) };
   }
 
   /** What the dashboard widget shows. Leaves out the brief and the approval quote. */
   async dashboardView(caller: Caller = {}): Promise<{ open: DashboardChat[]; closed: DashboardChat[] }> {
+    await this.refresh();
     this.assertCaller(caller);
     const state = this.current();
     const view = (c: Chat): DashboardChat => ({
@@ -236,6 +258,7 @@ export class Envoy {
   }
 
   async result(number: string, caller: Caller = {}): Promise<string> {
+    await this.refresh();
     this.assertCaller(caller);
     const chat = findChat(this.current(), normalizeNumber(number), { includeClosed: true, rules: this.rules });
     if (!chat) throw new Error(`No envoy chat with ${number}.`);
@@ -244,6 +267,7 @@ export class Envoy {
 
   /** The owner, or a turn with no sender (a timer wake-up), may stop a chat. */
   async stop(number: string, caller: Caller = {}): Promise<Chat> {
+    await this.refresh();
     this.assertCaller(caller);
     const chat = findChat(this.current(), normalizeNumber(number), { rules: this.rules });
     if (!chat) throw new Error(`No open envoy chat with ${number}.`);
@@ -272,6 +296,7 @@ export class Envoy {
 
   async onInbound(event: { channel: string; accountId?: string; from: string; text: string }): Promise<void> {
     if (event.channel !== CHANNEL) return;
+    await this.refresh();
     const from = safeNumber(event.from);
     const chat = from ? this.chatOn(from, event.accountId) : undefined;
     if (!from || !chat) return;
@@ -281,6 +306,7 @@ export class Envoy {
 
   async onOutboundSent(event: { channel: string; accountId?: string; to: string; text: string; success: boolean }): Promise<void> {
     if (event.channel !== CHANNEL) return;
+    await this.refresh();
     const to = safeNumber(event.to);
     const chat = to ? this.chatOn(to, event.accountId) : undefined;
     if (!to || !chat) return;
@@ -318,6 +344,29 @@ export class Envoy {
    * True when a send must be blocked: the helper writing to a number with no open chat on that account,
    * to a chat at a hard limit or out of reply budget (sends in flight count), or anyone writing to a closed chat.
    */
+  /**
+   * The envoy's message with the gateway's reply prefix (for example "[Nell]") removed, or undefined to leave it.
+   * The prefix names the owner's assistant, and the business must not see it.
+   */
+  cleanOutgoing(event: { channel: string; accountId?: string; to: string; sessionKey?: string; content: string }): string | undefined {
+    if (event.channel !== CHANNEL) return undefined;
+    if (!(event.sessionKey ?? "").startsWith(`agent:${this.settings.helperAgentId}:`)) return undefined;
+    const to = safeNumber(event.to);
+    if (!to || !this.chatOn(to, event.accountId)) return undefined;
+    const cfg = this.host.readConfig();
+    const account = this.eventAccount(event.accountId);
+    const prefixes = [
+      cfg?.channels?.whatsapp?.accounts?.[account]?.responsePrefix,
+      cfg?.channels?.whatsapp?.responsePrefix,
+      cfg?.messages?.responsePrefix,
+    ].filter((p): p is string => typeof p === "string" && p.trim().length > 0);
+    const text = event.content.trimStart();
+    for (const prefix of prefixes) {
+      if (text.startsWith(prefix.trim())) return text.slice(prefix.trim().length).trimStart();
+    }
+    return undefined;
+  }
+
   shouldCancelSend(event: { channel: string; accountId?: string; to: string; sessionKey?: string }): boolean {
     if (event.channel !== CHANNEL) return false;
     const to = safeNumber(event.to);
@@ -340,6 +389,7 @@ export class Envoy {
   }
 
   async tick(): Promise<void> {
+    await this.refresh();
     for (const action of dueActions(this.current(), this.limits, this.host.now())) {
       const chat = this.current().chats[action.key];
       if (!chat) continue;
@@ -358,6 +408,7 @@ export class Envoy {
    * whose route survived. A chat whose route is gone is closed, never admitted without a route.
    */
   async reconcile(): Promise<void> {
+    await this.refresh();
     const cfg = this.host.readConfig();
     for (const chat of openChats(this.current())) {
       const route = this.route(chat);

@@ -142,7 +142,11 @@ export function registerEnvoy(api: any, deps: PluginDeps): void {
       const created = new Envoy(host, new StateStore(dir), settings);
       ready = created.init().then(() => (envoy = created));
     }
-    return ready;
+    // Another copy of the plugin in this gateway may have changed the state since this copy last read it.
+    return ready.then(async (e) => {
+      await e.refresh();
+      return e;
+    });
   }
 
   const helperId = () => settings?.helperAgentId ?? "envoy";
@@ -173,14 +177,14 @@ export function registerEnvoy(api: any, deps: PluginDeps): void {
 
   registerTool(
     "envoy_start",
-    "Send an envoy to chat with a business for the owner. Only with the owner's quoted yes. The envoy shares only what the brief lists and agrees to nothing.",
+    "Send an envoy to chat with a business for the owner. First show the owner the exact first message and what the envoy may share, and wait for their yes to that. A request to use Envoy is not the yes. The envoy shares only what the brief lists and agrees to nothing.",
     Type.Object({
       number: Type.String({ description: "The business's number, international format (+ and country code)." }),
       label: Type.String({ description: "Short name for the chat, for example 'two-bedroom apartment'." }),
       mission: Type.String({ description: `Mission type. One of: ${missionIds().join(", ")}.` }),
       brief: Type.String({ description: "What to ask, and exactly what the envoy may share." }),
       firstMessage: Type.String({ description: "The first message, sent word for word." }),
-      approved: Type.String({ description: "The owner's yes, quoted: who, where, when and the words." }),
+      approved: Type.String({ description: "The owner's yes to the first message you showed them, quoted: who, where, when and the words." }),
     }),
     async (e, params, ctx) => {
       if (missing.length > 0) {
@@ -321,7 +325,8 @@ export function registerEnvoy(api: any, deps: PluginDeps): void {
     if (e.shouldCancelSend({ channel: ctx?.channelId, accountId: ctx?.accountId, to: event?.to, sessionKey: ctx?.sessionKey })) {
       return { cancel: true, cancelReason: "Envoy: this number has no open envoy chat." };
     }
-    return undefined;
+    const content = e.cleanOutgoing({ channel: ctx?.channelId, accountId: ctx?.accountId, to: event?.to, sessionKey: ctx?.sessionKey, content: String(event?.content ?? "") });
+    return content === undefined ? undefined : { content };
   });
 
   api.on("before_prompt_build", async (_event: any, ctx: any) => {
