@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.7 (2026-12-12)
+
+- Change: a new chat with a business Envoy has written to before may use the earlier chat as context, so a
+  follow-up does not ask again what they already answered. The envoy follows only the new chat's brief and shares
+  only what that brief allows. (0.3.6 told it to ignore earlier chats.)
+
 ## 0.3.6 (2026-12-12)
 
 Fixes from the second WhatsApp test, on OpenClaw 2026.12.8.

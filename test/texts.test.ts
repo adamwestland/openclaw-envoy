@@ -28,10 +28,13 @@ function chatWith(theirText = "Sí, cuesta 900 pesos."): Chat {
 }
 
 describe("helperContext", () => {
-  it("tells the envoy that the chat starts now and earlier messages belong to another chat (live test, 2026-12-12)", () => {
+  it("lets the envoy use an earlier chat with the same business as context, under this chat's brief only (Adam, 2026-12-12)", () => {
     const text = helperContext(chatWith());
     expect(text).toMatch(/started at/i);
-    expect(text).toMatch(/ignore every message from before/i);
+    expect(text).toMatch(/earlier envoy chat with the same business/i);
+    expect(text).toMatch(/may use what they said as context/i);
+    expect(text).toMatch(/follow only this chat's brief, and share only what this brief allows/i);
+    expect(text).not.toMatch(/ignore every message/i);
   });
 
 
