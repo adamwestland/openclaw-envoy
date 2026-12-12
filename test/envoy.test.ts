@@ -30,7 +30,9 @@ class FakeHost implements Host {
   readConfig() {
     return structuredClone(this.config);
   }
+  writeDelayMs = 0;
   async mutateConfig(mutate: (cfg: any) => any, afterWrite: "auto" | "restart") {
+    if (this.writeDelayMs) await new Promise((r) => setTimeout(r, this.writeDelayMs));
     if (this.failNextWrite) {
       this.failNextWrite = false;
       throw new Error("Invalid config");
@@ -571,5 +573,65 @@ describe("the gateway's reply prefix never reaches the business (live test, 2026
   it("leaves text without the prefix, and other agents' messages, alone", () => {
     expect(envoy.cleanOutgoing(helperSend("Hola"))).toBeUndefined();
     expect(envoy.cleanOutgoing({ ...helperSend("[Nell] Hola"), sessionKey: "agent:main:whatsapp:direct:" + OWNER, to: OWNER })).toBeUndefined();
+  });
+});
+
+describe("lifecycle operations run one at a time (ClawScan CWE-362, 0.3.4)", () => {
+  const BIZ2 = "+525587654321";
+  const second = { ...startArgs, number: "+52 55 8765 4321", label: "second lab" };
+  const helperRoutes = () => host.config.bindings.filter((b: any) => b.agentId === "envoy").map((b: any) => b.match.peer.id);
+
+  it("two starts at the same time for different numbers both end up tracked", async () => {
+    host.writeDelayMs = 5;
+    await Promise.all([envoy.start(startArgs, OWNER_CALL), envoy.start(second, OWNER_CALL)]);
+    const open = (await envoy.status(OWNER_CALL)).open.map((c) => c.number).sort();
+    expect(open).toEqual([BIZ, BIZ2].sort());
+    expect(helperRoutes()).toEqual(expect.arrayContaining([BIZ, BIZ2]));
+  });
+
+  it("two plugin copies starting at the same time both end up tracked", async () => {
+    host.writeDelayMs = 5;
+    const dir = mkdtempSync(join(tmpdir(), "envoy-"));
+    const a = new Envoy(host, new StateStore(dir), settings);
+    const b = new Envoy(host, new StateStore(dir), settings);
+    await a.init();
+    await b.init();
+    await Promise.all([a.start(startArgs, OWNER_CALL), b.start(second, OWNER_CALL)]);
+    await a.refresh();
+    expect((await a.status(OWNER_CALL)).open.map((c) => c.number).sort()).toEqual([BIZ, BIZ2].sort());
+  });
+
+  it("a start overlapping a stop of another chat keeps both outcomes", async () => {
+    await envoy.start(startArgs, OWNER_CALL);
+    host.writeDelayMs = 5;
+    await Promise.all([envoy.start(second, OWNER_CALL), envoy.stop(BIZ, OWNER_CALL)]);
+    expect((await envoy.status(OWNER_CALL)).open.map((c) => c.number)).toEqual([BIZ2]);
+    expect(helperRoutes()).not.toContain(BIZ);
+    expect(helperRoutes()).toContain(BIZ2);
+  });
+
+  it("removes the route again when the chat cannot be saved after the config write", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "envoy-"));
+    const store = new StateStore(dir);
+    const e = new Envoy(host, store, settings);
+    await e.init();
+    const original = store.update.bind(store);
+    let calls = 0;
+    store.update = (change) => (++calls === 1 ? Promise.reject(new Error("disk full")) : original(change));
+    await expect(e.start(startArgs, OWNER_CALL)).rejects.toThrow(/disk full/);
+    expect(helperRoutes()).toEqual([]);
+    expect(host.config.channels.whatsapp.allowFrom).toEqual([OWNER]);
+  });
+
+  it("at gateway start, removes an envoy route and allowlist entry that no open chat owns", async () => {
+    host.config.channels.whatsapp.allowFrom = [OWNER, BIZ2];
+    host.config.bindings = [
+      { type: "route", agentId: "envoy", match: { channel: "whatsapp", accountId: "default", peer: { kind: "direct", id: BIZ2 } } },
+      { type: "route", agentId: "main", match: { channel: "whatsapp", accountId: "default", peer: { kind: "direct", id: "+14165550177" } } },
+    ];
+    await envoy.reconcile();
+    expect(helperRoutes()).toEqual([]);
+    expect(host.config.channels.whatsapp.allowFrom).toEqual([OWNER]);
+    expect(host.config.bindings).toHaveLength(1);
   });
 });

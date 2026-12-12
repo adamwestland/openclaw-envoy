@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.5 (2026-12-12)
+
+- Fix: two chats started at the same moment could overwrite each other's saved state, leaving a business number
+  allowed and routed to the envoy with no chat tracking it (ClawScan, CWE-362). Start, stop, limit closes, the timer
+  pass and the gateway-start check now run one at a time across every plugin copy. Each one checks the rules, writes
+  the config and saves the state together, against the latest state.
+- Fix: if the chat cannot be saved after its route was added, Envoy removes the route again.
+- At gateway start, Envoy removes any route to the envoy agent that no open chat owns, with its allowlist entry.
+- README: tested end to end on OpenClaw 2026.12.8.
+
 ## 0.3.4 (2026-12-12)
 
 Fixes from the first end-to-end WhatsApp test, on OpenClaw 2026.12.8.

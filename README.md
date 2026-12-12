@@ -2,8 +2,8 @@
 
 Send an AI envoy to chat with a business for you on WhatsApp.
 
-> **Early release (0.3.4).** All guardrails have unit tests, and the plugin loads on OpenClaw 2026.9.37 to 2026.12.8.
-> One end-to-end WhatsApp test has run (on 2026.12.8), and 0.3.4 fixes what it found. Please report problems as GitHub issues.
+> **Early release (0.3.5).** All guardrails have unit tests, and the plugin loads on OpenClaw 2026.9.37 to 2026.12.8.
+> One end-to-end WhatsApp test has run (on 2026.12.8), and 0.3.4 and later fix what it found. Please report problems as GitHub issues.
 
 You tell your agent what you want to know. With your yes, it sends an envoy: a separate, tool-less agent
 that messages the business, asks the questions in the brief, and collects the answers. When the business
@@ -62,7 +62,7 @@ the ninth digit). Envoy routes both forms, so a reply from either form arrives. 
 
 ## Requirements
 
-- OpenClaw 2026.9.37 or later. Tested end to end on 2026.11.3. Loads and registers on 2026.9.37 to 2026.12.1.
+- OpenClaw 2026.9.37 or later. Tested end to end on 2026.12.8. Loads and registers on 2026.9.37 to 2026.12.8.
   If your version lacks a feature Envoy needs, Envoy logs which one and turns off `envoy_start`.
   Please report it as an issue with your OpenClaw version.
 - WhatsApp set up as a channel, with `dmPolicy` `allowlist` (recommended) or `pairing`.

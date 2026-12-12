@@ -81,6 +81,7 @@ export type StartArgs = {
 
 const CHANNEL = "whatsapp" as const;
 const IN_FLIGHT_KEY = Symbol.for("openclaw-envoy.in-flight");
+const LIFECYCLE_KEY = Symbol.for("openclaw-envoy.lifecycle");
 
 export class Envoy {
   private state: EnvoyState | undefined;
@@ -135,6 +136,22 @@ export class Envoy {
     return this.state;
   }
 
+  /**
+   * Runs a lifecycle operation (start, stop, close, timer pass, gateway-start reconcile) alone: one at a time for
+   * this state file across every plugin copy in the process. The state check, the config write and the state
+   * commit happen together, so two operations can never commit snapshots that overwrite each other.
+   */
+  private lifecycle<T>(operation: () => Promise<T>): Promise<T> {
+    const g = globalThis as Record<symbol, Map<string, Promise<unknown>> | undefined>;
+    const all = (g[LIFECYCLE_KEY] ??= new Map());
+    const run = (all.get(this.store.path) ?? Promise.resolve()).then(async () => {
+      await this.refresh();
+      return operation();
+    });
+    all.set(this.store.path, run.catch(() => undefined));
+    return run;
+  }
+
   private requireOwner(caller: Caller): void {
     if (caller.senderIsOwner === true) return;
     if (caller.senderId && this.settings.owners.some((o) => sameNumber(o, safeNumber(caller.senderId!) ?? "", this.rules))) {
@@ -187,32 +204,40 @@ export class Envoy {
     if (this.settings.owners.some((o) => forms.some((f) => sameNumber(o, f, this.rules)))) {
       throw new Error(`Refused: ${number} is an owner number.`);
     }
+    const input = { ...args, number, forms, channel: CHANNEL, accountId: this.settings.accountId };
 
-    // Check every rule before touching the config.
-    const planned = startChat(
-      this.current(),
-      { ...args, number, forms, channel: CHANNEL, accountId: this.settings.accountId },
-      this.limits,
-      this.host.now(),
-      this.rules,
-    );
-    const route = this.route(planned.chat);
-    await this.writeConfig((cfg) => openChatInConfig(cfg, route, this.editOptions()), [
-      ...this.openRoutes(this.current()),
-      route,
-    ]);
-    await this.update(() => planned.state);
+    const chat = await this.lifecycle(async () => {
+      // Check every rule against the latest state before touching the config.
+      const planned = startChat(this.current(), input, this.limits, this.host.now(), this.rules);
+      const route = this.route(planned.chat);
+      await this.writeConfig((cfg) => openChatInConfig(cfg, route, this.editOptions()), [
+        ...this.openRoutes(this.current()),
+        route,
+      ]);
+      try {
+        // Apply the start to the state as it is now, never a snapshot taken before the write.
+        await this.update((s) => startChat(s, input, this.limits, this.host.now(), this.rules).state);
+      } catch (error) {
+        // The chat was not saved, so nothing tracks the route: take it out again.
+        await this.host.mutateConfig((cfg) => closeChatInConfig(cfg, route, this.editOptions()), this.settings.afterWrite);
+        throw error;
+      }
+      return findChat(this.current(), number, { rules: this.rules })!;
+    });
 
-    // A stop between the write and the send must win: check the state again before sending.
-    if (!findChat(this.current(), number, { rules: this.rules })) throw new Error("The chat was stopped before the first message.");
-    this.expectEcho(planned.chat.key, planned.chat.firstMessage);
-    const sent = await this.host.send({ channel: CHANNEL, accountId: this.settings.accountId, to: number, text: planned.chat.firstMessage });
+    // A stop between the commit and the send must win: check the state again before sending.
+    await this.refresh();
+    if (this.current().chats[chat.key]?.status !== "open") throw new Error("The chat was stopped before the first message.");
+    this.expectEcho(chat.key, chat.firstMessage);
+    const sent = await this.host.send({ channel: CHANNEL, accountId: this.settings.accountId, to: number, text: chat.firstMessage });
     if (!sent.ok) {
-      await this.close(planned.chat.key, "first-send-failed");
+      await this.lifecycle(async () => {
+        if (this.current().chats[chat.key]?.status === "open") await this.close(chat.key, "first-send-failed");
+      });
       throw new Error(`The first message was not sent (${sent.error ?? "unknown error"}). The route was removed.`);
     }
-    await this.update((s) => recordOutbound(s, number, planned.chat.firstMessage, this.host.now(), { first: true }, this.limits));
-    return findChat(this.current(), number, { rules: this.rules })!;
+    await this.update((s) => recordOutbound(s, number, chat.firstMessage, this.host.now(), { first: true }, this.limits));
+    return findChat(this.current(), number, { rules: this.rules, includeClosed: true })!;
   }
 
   private expectEcho(key: string, text: string) {
@@ -269,12 +294,14 @@ export class Envoy {
   async stop(number: string, caller: Caller = {}): Promise<Chat> {
     await this.refresh();
     this.assertCaller(caller);
-    const chat = findChat(this.current(), normalizeNumber(number), { rules: this.rules });
-    if (!chat) throw new Error(`No open envoy chat with ${number}.`);
-    return this.close(chat.key, "stopped by owner");
+    return this.lifecycle(async () => {
+      const chat = findChat(this.current(), normalizeNumber(number), { rules: this.rules });
+      if (!chat) throw new Error(`No open envoy chat with ${number}.`);
+      return this.close(chat.key, "stopped by owner");
+    });
   }
 
-  /** Close in the state first (so sends are cancelled at once), then remove the route. */
+  /** Close in the state first (so sends are cancelled at once), then remove the route. Call inside lifecycle(). */
   private async close(key: string, reason: string): Promise<Chat> {
     const chat = this.current().chats[key]!;
     await this.update((s) => stopChat(s, key, reason, this.host.now(), this.limits));
@@ -320,13 +347,16 @@ export class Envoy {
 
   /** Closes an open chat at once when it has reached a hard limit, and tells the main agent why. */
   private async closeIfLimitReached(key: string): Promise<void> {
-    const chat = this.current().chats[key];
-    if (!chat || chat.status !== "open") return;
-    const reason = limitReached(chat, this.limits, this.host.now());
-    if (!reason) return;
-    this.inFlight.delete(key);
-    await this.close(key, reason);
-    await this.host.wake(closedNotice(chat, reason, this.limits));
+    const closed = await this.lifecycle(async () => {
+      const chat = this.current().chats[key];
+      if (!chat || chat.status !== "open") return undefined;
+      const reason = limitReached(chat, this.limits, this.host.now());
+      if (!reason) return undefined;
+      this.inFlight.delete(key);
+      await this.close(key, reason);
+      return { chat, reason };
+    });
+    if (closed) await this.host.wake(closedNotice(closed.chat, closed.reason, this.limits));
   }
 
   /** System context for the helper agent's turn, or undefined for any other agent. */
@@ -389,18 +419,22 @@ export class Envoy {
   }
 
   async tick(): Promise<void> {
-    await this.refresh();
-    for (const action of dueActions(this.current(), this.limits, this.host.now())) {
-      const chat = this.current().chats[action.key];
-      if (!chat) continue;
-      if (action.kind === "notify-quiet") {
-        await this.update((s) => markNotified(s, chat.number, this.host.now()));
-        await this.host.wake(quietNotice(chat));
-      } else {
-        await this.close(action.key, action.reason);
-        await this.host.wake(closedNotice(chat, action.reason, this.limits));
+    const wakes = await this.lifecycle(async () => {
+      const out: string[] = [];
+      for (const action of dueActions(this.current(), this.limits, this.host.now())) {
+        const chat = this.current().chats[action.key];
+        if (!chat || chat.status !== "open") continue;
+        if (action.kind === "notify-quiet") {
+          await this.update((s) => markNotified(s, chat.number, this.host.now()));
+          out.push(quietNotice(chat));
+        } else {
+          await this.close(action.key, action.reason);
+          out.push(closedNotice(chat, action.reason, this.limits));
+        }
       }
-    }
+      return out;
+    });
+    for (const text of wakes) await this.host.wake(text);
   }
 
   /**
@@ -408,29 +442,56 @@ export class Envoy {
    * whose route survived. A chat whose route is gone is closed, never admitted without a route.
    */
   async reconcile(): Promise<void> {
-    await this.refresh();
+    const wakes = await this.lifecycle(async () => {
+      const out: string[] = [];
+      const cfg = this.host.readConfig();
+      for (const chat of openChats(this.current())) {
+        const route = this.route(chat);
+        const shared = sharedAdmissionProblem(cfg, route);
+        if (shared) {
+          await this.close(chat.key, "allowlist shared with another account");
+          out.push(`Envoy chat "${chat.label}" (${chat.number}) closed at gateway start: ${shared}`);
+          continue;
+        }
+        if (!chat.forms.every((n) => hasHelperRoute(cfg, route, n))) {
+          await this.close(chat.key, "route missing at gateway start");
+          out.push(`Envoy chat "${chat.label}" (${chat.number}) closed: its route was missing at gateway start.`);
+        }
+      }
+      for (const chat of openChats(this.current())) {
+        const route = this.route(chat);
+        const missing = chat.forms.filter((f) => !allowFromFor(this.host.readConfig(), route).includes(f));
+        if (missing.length === 0) continue;
+        await this.writeConfig((c) => addToAllowFrom(c, route, missing), this.openRoutes(this.current()));
+        this.host.log.info(`Envoy put back ${missing.length} allowlist entries for "${chat.label}" on account "${chat.accountId}".`);
+      }
+      await this.removeOrphanRoutes();
+      return out;
+    });
+    for (const text of wakes) await this.host.wake(text);
+  }
+
+  /**
+   * Removes routes to the envoy agent that no open chat owns, with their allowlist entries. Envoy only routes
+   * numbers that were not already allowed, so these entries are its own (left behind by a crash between the
+   * config write and the state commit). Call inside lifecycle().
+   */
+  private async removeOrphanRoutes(): Promise<void> {
     const cfg = this.host.readConfig();
-    for (const chat of openChats(this.current())) {
-      const route = this.route(chat);
-      const shared = sharedAdmissionProblem(cfg, route);
-      if (shared) {
-        await this.close(chat.key, "allowlist shared with another account");
-        await this.host.wake(`Envoy chat "${chat.label}" (${chat.number}) closed at gateway start: ${shared}`);
-        continue;
-      }
-      if (!chat.forms.every((n) => hasHelperRoute(cfg, route, n))) {
-        await this.close(chat.key, "route missing at gateway start");
-        await this.host.wake(`Envoy chat "${chat.label}" (${chat.number}) closed: its route was missing at gateway start.`);
-      }
-    }
-    for (const chat of openChats(this.current())) {
-      const route = this.route(chat);
-      const missing = chat.forms.filter((f) => !allowFromFor(this.host.readConfig(), route).includes(f));
-      if (missing.length === 0) continue;
-      await this.writeConfig((c) => addToAllowFrom(c, route, missing), this.openRoutes(this.current()));
-      this.host.log.info(`Envoy put back ${missing.length} allowlist entries for "${chat.label}" on account "${chat.accountId}".`);
+    const bindings: any[] = Array.isArray(cfg?.bindings) ? cfg.bindings : [];
+    const open = openChats(this.current());
+    for (const b of bindings) {
+      if (b?.agentId !== this.settings.helperAgentId || b?.match?.channel !== CHANNEL) continue;
+      const peer = typeof b?.match?.peer?.id === "string" ? safeNumber(b.match.peer.id) : undefined;
+      if (!peer) continue;
+      const accountId = this.eventAccount(b.match.accountId);
+      if (open.some((c) => c.accountId === accountId && c.forms.some((f) => sameNumber(f, peer, this.rules)))) continue;
+      const route: ChatRoute = { channel: CHANNEL, accountId, agentId: this.settings.helperAgentId, forms: [peer] };
+      await this.host.mutateConfig((c) => closeChatInConfig(c, route, this.editOptions()), this.settings.afterWrite);
+      this.host.log.info(`Envoy removed a leftover route and allowlist entry for ${peer} on account "${accountId}".`);
     }
   }
+
 
 }
 
