@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Docs: SECURITY.md explains the `host-patch` install warning for `globalThis.*` (three shared maps under Envoy's
+  own keys; nothing patched).
+
 ## 0.3.7 (2026-12-12)
 
 - Change: a new chat with a business Envoy has written to before may use the earlier chat as context, so a
