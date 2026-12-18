@@ -22,6 +22,10 @@ export type Limits = {
   maxChatDays: number;
   /** Closed chats kept for envoy_result and the dashboard. */
   maxClosedChats: number;
+  /** Follow-up messages the owner may send into a chat with no reply yet. 0 turns nudges off. */
+  maxNudges: number;
+  /** A nudge waits at least this many hours after the last Envoy send (the first message or a nudge). */
+  minNudgeGapHours: number;
 };
 
 export const DEFAULT_LIMITS: Limits = {
@@ -36,7 +40,12 @@ export const DEFAULT_LIMITS: Limits = {
   idleHours: 72,
   maxChatDays: 14,
   maxClosedChats: 50,
+  maxNudges: 1,
+  minNudgeGapHours: 4,
 };
+
+/** A follow-up the owner approved, sent into a chat with no reply yet. */
+export type Nudge = { at: string; text: string; approved: string; sent: boolean };
 
 export type ChatMessage = { from: "envoy" | "them"; at: string; text: string };
 
@@ -59,6 +68,8 @@ export type Chat = {
   closedAt?: string;
   closedReason?: string;
   helperReplies: number;
+  /** Follow-ups the owner approved. A nudge is saved before it is sent, so two nudges can never both pass the limit. */
+  nudges?: Nudge[];
   /** Number of their messages already reported to the main agent. */
   notifiedInbound: number;
   messages: ChatMessage[];
@@ -170,6 +181,75 @@ function withOpenChat(
   return state;
 }
 
+export type NudgeInput = { number: string; text: string; approved: string };
+
+/** The open chat a nudge may go to, or an error that says why not. Changes nothing. */
+export function checkNudge(
+  state: EnvoyState,
+  input: NudgeInput,
+  limits: Limits,
+  now: Date,
+  rules: readonly NumberFormRule[] = DEFAULT_NUMBER_FORMS,
+): Chat {
+  if ((input.approved ?? "").trim().length < limits.minApprovalChars) {
+    throw new Error(
+      `The approval must quote the owner's yes to this follow-up: who, where, when and the words (at least ${limits.minApprovalChars} characters).`,
+    );
+  }
+  if (!(input.text ?? "").trim()) throw new Error("The follow-up message is empty.");
+  const chat = findChat(state, input.number, { rules });
+  if (!chat) throw new Error(`No open envoy chat with ${input.number}.`);
+  if (chat.messages.some((m) => m.from === "them")) {
+    throw new Error(`They already replied in the chat with ${input.number}. The envoy answers them, so no follow-up is needed.`);
+  }
+  const nudges = chat.nudges ?? [];
+  if (limits.maxNudges <= 0) throw new Error("Follow-up messages are turned off (maxNudges is 0).");
+  if (nudges.length >= limits.maxNudges) {
+    throw new Error(`The chat with ${input.number} already has ${nudges.length} follow-up message(s). ${limits.maxNudges} is the limit.`);
+  }
+  if (!chat.firstSentAt) throw new Error(`The first message to ${input.number} was not sent yet.`);
+  const lastSend = nudges.at(-1)?.at ?? chat.firstSentAt;
+  const gapMs = now.getTime() - Date.parse(lastSend);
+  if (gapMs < limits.minNudgeGapHours * 3_600_000) {
+    const waitMin = Math.ceil((limits.minNudgeGapHours * 3_600_000 - gapMs) / 60_000);
+    throw new Error(
+      `Too soon: a follow-up waits at least ${limits.minNudgeGapHours} hours after the last message (${lastSend}). Try again in ${waitMin} minutes.`,
+    );
+  }
+  if (now.getTime() - Date.parse(chat.firstSentAt) > limits.noReplyHours * 3_600_000) {
+    throw new Error(`The chat with ${input.number} had no reply in ${limits.noReplyHours} hours and is closing.`);
+  }
+  if (limitReached(chat, limits, now)) throw new Error(`The chat with ${input.number} has reached a limit and is closing.`);
+  return chat;
+}
+
+/** Checks the nudge and saves it on the chat, not yet sent. Throws when checkNudge refuses. */
+export function reserveNudge(
+  input0: EnvoyState,
+  input: NudgeInput,
+  limits: Limits,
+  now: Date,
+  rules: readonly NumberFormRule[] = DEFAULT_NUMBER_FORMS,
+): EnvoyState {
+  const found = checkNudge(input0, input, limits, now, rules);
+  const state = clone(input0);
+  const chat = state.chats[found.key]!;
+  chat.nudges = [...(chat.nudges ?? []), { at: now.toISOString(), text: input.text.trim(), approved: input.approved.trim(), sent: false }];
+  return state;
+}
+
+/** Takes back a saved nudge that was not sent, so the owner can try again. */
+export function dropNudge(input: EnvoyState, number: string, at: string, rules: readonly NumberFormRule[] = DEFAULT_NUMBER_FORMS): EnvoyState {
+  return withOpenChat(
+    input,
+    number,
+    (chat) => {
+      chat.nudges = (chat.nudges ?? []).filter((n) => n.sent || n.at !== at);
+    },
+    rules,
+  );
+}
+
 function bounded(text: string, limits: Limits): string {
   if (text.length <= limits.maxMessageChars) return text;
   return `${text.slice(0, limits.maxMessageChars)} [cut: ${text.length - limits.maxMessageChars} more characters]`;
@@ -213,12 +293,16 @@ export function recordOutbound(
   number: string,
   text: string,
   now: Date,
-  options: { first?: boolean } = {},
+  options: { first?: boolean; nudgeAt?: string } = {},
   limits: Limits = DEFAULT_LIMITS,
 ): EnvoyState {
   return withOpenChat(state, number, (chat) => {
     if (options.first) chat.firstSentAt ??= now.toISOString();
-    else chat.helperReplies += 1;
+    else if (options.nudgeAt) {
+      // The owner's follow-up, not an envoy reply: it does not count against the reply cap.
+      const nudge = chat.nudges?.find((n) => n.at === options.nudgeAt);
+      if (nudge) nudge.sent = true;
+    } else chat.helperReplies += 1;
     if (chat.messages.length >= limits.maxMessagesPerChat) return;
     chat.messages.push({ from: "envoy", at: now.toISOString(), text: bounded(text, limits) });
   });
@@ -269,12 +353,14 @@ export function dueActions(state: EnvoyState, limits: Limits, now: Date): DueAct
       continue;
     }
     const theirs = chat.messages.filter((m) => m.from === "them");
-    const last = chat.messages.at(-1)?.at ?? chat.firstSentAt ?? chat.startedAt;
-    const quietMs = now.getTime() - Date.parse(last);
     if (theirs.length === 0) {
-      if (quietMs > limits.noReplyHours * 3_600_000) close("no-reply");
+      // Counted from the first message, so a nudge does not keep a chat with no reply open longer.
+      const sinceFirst = now.getTime() - Date.parse(chat.firstSentAt ?? chat.startedAt);
+      if (sinceFirst > limits.noReplyHours * 3_600_000) close("no-reply");
       continue;
     }
+    const last = chat.messages.at(-1)?.at ?? chat.firstSentAt ?? chat.startedAt;
+    const quietMs = now.getTime() - Date.parse(last);
     if (quietMs > limits.idleHours * 3_600_000) {
       close("idle");
       continue;

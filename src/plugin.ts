@@ -13,7 +13,7 @@ import { normalizeNumber, type NumberFormRule } from "./phone.js";
 import { StateStore } from "./store.js";
 import { replaceInPlace, runSetup } from "./setup.js";
 
-export const TOOL_NAMES = ["envoy_start", "envoy_status", "envoy_result", "envoy_stop", "envoy_widget"] as const;
+export const TOOL_NAMES = ["envoy_start", "envoy_nudge", "envoy_status", "envoy_result", "envoy_stop", "envoy_widget"] as const;
 
 export type PluginDeps = {
   send: Host["send"];
@@ -29,6 +29,9 @@ export function parseSettings(raw: Record<string, unknown> | undefined): Setting
     throw new Error("Envoy is not set up yet. On the gateway host, run: openclaw envoy setup");
   }
   const num = (key: keyof Limits) => (typeof cfg[key] === "number" && (cfg[key] as number) > 0 ? (cfg[key] as number) : DEFAULT_LIMITS[key]);
+  /** Like num, but 0 is allowed (it turns the feature off). */
+  const count = (key: keyof Limits) =>
+    typeof cfg[key] === "number" && Number.isInteger(cfg[key]) && (cfg[key] as number) >= 0 ? (cfg[key] as number) : DEFAULT_LIMITS[key];
   const afterWrite: AfterWrite = cfg.afterWrite === "restart" ? "restart" : "auto";
   return {
     owners,
@@ -49,6 +52,8 @@ export function parseSettings(raw: Record<string, unknown> | undefined): Setting
       idleHours: num("idleHours"),
       maxChatDays: num("maxChatDays"),
       maxClosedChats: num("maxClosedChats"),
+      maxNudges: count("maxNudges"),
+      minNudgeGapHours: num("minNudgeGapHours"),
     },
   };
 }
@@ -198,13 +203,36 @@ export function registerEnvoy(api: any, deps: PluginDeps): void {
     },
   );
 
+  const limits = settings?.limits ?? DEFAULT_LIMITS;
+  registerTool(
+    "envoy_nudge",
+    `Send one follow-up message into an open envoy chat where the business has not replied yet. ` +
+      `First show the owner the exact follow-up text and wait for their yes to those words. A request to nudge or follow up is not the yes. ` +
+      `At most ${limits.maxNudges} per chat, at least ${limits.minNudgeGapHours} hours after the last message Envoy sent. ` +
+      `It does not extend the chat: a chat with no reply still closes ${limits.noReplyHours} hours after the first message. ` +
+      `When they have replied, the envoy answers them and no nudge is needed.`,
+    Type.Object({
+      number: Type.String({ description: "The business's number, international format." }),
+      text: Type.String({ description: "The follow-up message, sent word for word." }),
+      approved: Type.String({ description: "The owner's yes to the follow-up text you showed them, quoted: who, where, when and the words." }),
+    }),
+    async (e, params, ctx) => {
+      const chat = await e.nudge(params, ctx.caller);
+      return text(
+        `Follow-up sent to "${chat.label}" (${chat.number}). The chat still closes if they do not reply by the original deadline. Nothing to tell the owner yet.`,
+        { ok: true, number: chat.number },
+      );
+    },
+  );
+
   registerTool("envoy_status", "List open envoy chats.", Type.Object({}), async (e, _params, ctx) => {
     const { open } = await e.status(ctx.caller);
     if (open.length === 0) return text("No open envoy chats.", { open: [] });
     const lines = open.map((c) => {
       const theirs = c.messages.filter((m) => m.from === "them").length;
       const last = c.messages.at(-1)?.at ?? c.firstSentAt ?? c.startedAt;
-      return `- "${c.label}" ${c.number}: ${theirs} from them, ${c.helperReplies} envoy replies, last activity ${last}`;
+      const nudges = (c.nudges ?? []).filter((n) => n.sent).length;
+      return `- "${c.label}" ${c.number}: ${theirs} from them, ${c.helperReplies} envoy replies, ${nudges} follow-ups (nudges), last activity ${last}`;
     });
     return text(lines.join("\n"), { open: open.map((c) => c.number) });
   });

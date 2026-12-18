@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  checkNudge,
   DEFAULT_LIMITS,
+  dropNudge,
   dueActions,
   emptyState,
   limitReached,
@@ -8,6 +10,7 @@ import {
   markNotified,
   recordInbound,
   recordOutbound,
+  reserveNudge,
   startChat,
   stopChat,
   type StartInput,
@@ -236,5 +239,91 @@ describe("limitReached", () => {
     expect(limitReached(chat(), { ...limits, maxHelperReplies: 9 }, minutes(15 * 24 * 60))).toBe("max-age");
     state = recordInbound(state, "+525512345678", "x", minutes(2), limits);
     expect(limitReached(chat(), { ...limits, maxHelperReplies: 9 }, minutes(2))).toBe("message-cap");
+  });
+});
+
+describe("nudges", () => {
+  const NUM = "+525512345678";
+  const hours = (n: number) => minutes(n * 60);
+  const nudge = { number: NUM, text: "Hola de nuevo, ¿pudo ver mi pregunta?", approved: "Owner on WhatsApp, 2026-12-02 17:00: 'yes send the follow-up'" };
+  function sent() {
+    const { state } = startChat(emptyState(), input(), DEFAULT_LIMITS, T0);
+    return recordOutbound(state, NUM, "Hola...", T0, { first: true });
+  }
+
+  it("allows a nudge after the gap when they have not replied", () => {
+    expect(checkNudge(sent(), nudge, DEFAULT_LIMITS, hours(4)).key).toBe(NUM);
+  });
+
+  it("refuses a short approval quote", () => {
+    expect(() => checkNudge(sent(), { ...nudge, approved: "yes" }, DEFAULT_LIMITS, hours(5))).toThrow(/approval/i);
+  });
+
+  it("refuses an empty message", () => {
+    expect(() => checkNudge(sent(), { ...nudge, text: "  " }, DEFAULT_LIMITS, hours(5))).toThrow(/empty/i);
+  });
+
+  it("refuses when there is no open chat for the number", () => {
+    expect(() => checkNudge(sent(), { ...nudge, number: "+14165550009" }, DEFAULT_LIMITS, hours(5))).toThrow(/no open envoy chat/i);
+    const closed = stopChat(sent(), NUM, "done", hours(1));
+    expect(() => checkNudge(closed, nudge, DEFAULT_LIMITS, hours(5))).toThrow(/no open envoy chat/i);
+  });
+
+  it("refuses when they already sent any message", () => {
+    const state = recordInbound(sent(), NUM, "Sí", hours(1));
+    expect(() => checkNudge(state, nudge, DEFAULT_LIMITS, hours(5))).toThrow(/already replied/i);
+  });
+
+  it("refuses a second nudge at the default limit of one", () => {
+    const state = reserveNudge(sent(), nudge, DEFAULT_LIMITS, hours(5));
+    expect(() => checkNudge(state, nudge, DEFAULT_LIMITS, hours(20))).toThrow(/limit/i);
+  });
+
+  it("refuses every nudge when maxNudges is 0", () => {
+    expect(() => checkNudge(sent(), nudge, { ...DEFAULT_LIMITS, maxNudges: 0 }, hours(5))).toThrow(/turned off/i);
+  });
+
+  it("refuses a nudge too soon after the first message, and says how long to wait", () => {
+    expect(() => checkNudge(sent(), nudge, DEFAULT_LIMITS, hours(3))).toThrow(/too soon.*60 minutes/i);
+  });
+
+  it("measures the gap from the last nudge when more than one is allowed", () => {
+    const limits = { ...DEFAULT_LIMITS, maxNudges: 2 };
+    const state = reserveNudge(sent(), nudge, limits, hours(5));
+    expect(() => checkNudge(state, nudge, limits, hours(8))).toThrow(/too soon/i);
+    expect(checkNudge(state, nudge, limits, hours(9)).key).toBe(NUM);
+  });
+
+  it("refuses when the first message was never sent", () => {
+    const { state } = startChat(emptyState(), input(), DEFAULT_LIMITS, T0);
+    expect(() => checkNudge(state, nudge, DEFAULT_LIMITS, hours(5))).toThrow(/not sent/i);
+  });
+
+  it("refuses after the no-reply window, when the chat is about to close", () => {
+    expect(() => checkNudge(sent(), nudge, DEFAULT_LIMITS, hours(73))).toThrow(/closing/i);
+  });
+
+  it("saves the nudge unsent, marks it sent on record, and does not count it as an envoy reply", () => {
+    let state = reserveNudge(sent(), nudge, DEFAULT_LIMITS, hours(5));
+    expect(findChat(state, NUM)!.nudges).toEqual([{ at: hours(5).toISOString(), text: nudge.text, approved: nudge.approved, sent: false }]);
+    state = recordOutbound(state, NUM, nudge.text, hours(5), { nudgeAt: hours(5).toISOString() });
+    const chat = findChat(state, NUM)!;
+    expect(chat.nudges![0]!.sent).toBe(true);
+    expect(chat.helperReplies).toBe(0);
+    expect(chat.messages.map((m) => m.text)).toEqual(["Hola...", nudge.text]);
+  });
+
+  it("drops an unsent nudge so the owner can try again", () => {
+    let state = reserveNudge(sent(), nudge, DEFAULT_LIMITS, hours(5));
+    state = dropNudge(state, NUM, hours(5).toISOString());
+    expect(findChat(state, NUM)!.nudges).toEqual([]);
+    expect(checkNudge(state, nudge, DEFAULT_LIMITS, hours(6)).key).toBe(NUM);
+  });
+
+  it("does not restart the no-reply window: the chat still closes 72 hours after the first message", () => {
+    let state = reserveNudge(sent(), nudge, DEFAULT_LIMITS, hours(70));
+    state = recordOutbound(state, NUM, nudge.text, hours(70), { nudgeAt: hours(70).toISOString() });
+    expect(dueActions(state, DEFAULT_LIMITS, hours(71))).toEqual([]);
+    expect(dueActions(state, DEFAULT_LIMITS, minutes(72 * 60 + 1))).toEqual([{ kind: "close", key: NUM, reason: "no-reply" }]);
   });
 });

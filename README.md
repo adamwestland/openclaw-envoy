@@ -29,6 +29,10 @@ More missions (for example deliver, quotes, book, negotiate) need their own desi
 ## Safety
 
 - **Your yes, quoted.** Your agent shows you the exact first message and waits for your yes to it. Asking it to use Envoy is not the yes. `envoy_start` needs the approval quoted: who, where, when and the words.
+- **Follow-ups need your yes too.** When a business has not replied, your agent can send one follow-up with
+  `envoy_nudge`. It shows you the exact words and waits for your yes, quoted the same way as for the first message.
+  Envoy refuses a follow-up when they already replied, when the chat already has one, or within 4 hours of the
+  first message. A follow-up does not keep the chat open longer: it still closes 72 hours after the first message.
 - **Only you can start one.** `envoy_start` refuses unless OpenClaw marks the turn as coming from the owner.
 - **Only you can read or stop them.** Every tool refuses a turn from someone else. A turn with no sender (the
   timer waking your agent) can still read and stop chats. Dashboard calls need the operator read or write grant.
@@ -48,7 +52,8 @@ More missions (for example deliver, quotes, book, negotiate) need their own desi
 
 1. `envoy_start` adds a route (the business's number to the envoy agent) and an allowlist entry in one config write.
    The WhatsApp channel reads these from the live config on every message.
-2. Envoy sends the first message, word for word.
+2. Envoy sends the first message, word for word. If they do not reply, `envoy_nudge` can send one approved
+   follow-up, word for word.
 3. On each envoy turn, Envoy adds the mission rules and the brief to the envoy's system context.
 4. Envoy records the chat itself: their messages from each envoy turn (and `message_received` where the host sends it), the envoy's from `message_sent`.
 5. A timer wakes your main agent when the business replied and the chat has been quiet for 20 minutes,
@@ -118,6 +123,8 @@ Until setup has run, every Envoy tool answers "Envoy is not set up yet" and name
 | `maxMessagesPerChat` | 200 | Close a chat at this many messages. |
 | `maxMessageChars` | 4000 | Cut a stored message to this many characters. |
 | `maxClosedChats` | 50 | Closed chats kept for `envoy_result` and the dashboard. |
+| `maxNudges` | 1 | Follow-ups (`envoy_nudge`) per chat with no reply. 0 turns follow-ups off. |
+| `minNudgeGapHours` | 4 | A follow-up waits this long after the last message Envoy sent. |
 | `numberForms` | `[]` | Extra countries where WhatsApp knows a number in two forms. |
 
 ## Tools
@@ -125,7 +132,8 @@ Until setup has run, every Envoy tool answers "Envoy is not set up yet" and name
 | Tool | Does |
 |---|---|
 | `envoy_start` | Checks the rules, adds the route, sends the first message. Owner turns only. |
-| `envoy_status` | Lists open chats. |
+| `envoy_nudge` | Sends one approved follow-up into an open chat where the business has not replied. Owner turns only. |
+| `envoy_status` | Lists open chats, with their follow-ups. |
 | `envoy_result` | Returns a chat. The business's text is marked as untrusted. |
 | `envoy_stop` | Removes the route and keeps the transcript. |
 | `envoy_widget` | Returns the dashboard widget and how to pin it. |

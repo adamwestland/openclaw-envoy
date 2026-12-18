@@ -685,3 +685,102 @@ describe("their messages are recorded from the envoy's own turn (OpenClaw 12.8 W
     expect((await envoy.status(OWNER_CALL)).open[0]!.messages.filter((m) => m.from === "them")).toHaveLength(0);
   });
 });
+
+describe("nudge", () => {
+  const nudgeArgs = {
+    number: BIZ_OLD,
+    text: "Hola de nuevo, ¿pudo ver mi pregunta?",
+    approved: "Owner on WhatsApp, 2026-12-02 17:00: 'yes send the follow-up'",
+  };
+
+  async function startedAndWaited(hours = 5) {
+    await envoy.start(startArgs, OWNER_CALL);
+    host.advance(hours * 60);
+  }
+
+  it("sends the approved text word for word, records it and counts it as a nudge, not an envoy reply", async () => {
+    await startedAndWaited();
+    const chat = await envoy.nudge(nudgeArgs, OWNER_CALL);
+    expect(host.sent.at(-1)).toEqual({ channel: "whatsapp", accountId: "default", to: BIZ_OLD, text: nudgeArgs.text });
+    expect(chat.helperReplies).toBe(0);
+    expect(chat.nudges).toEqual([{ at: host.clock.toISOString(), text: nudgeArgs.text, approved: nudgeArgs.approved, sent: true }]);
+    expect(chat.messages.map((m) => m.text)).toEqual([startArgs.firstMessage, nudgeArgs.text]);
+    // The echo of the nudge is not counted as an envoy reply.
+    await envoy.onOutboundSent({ channel: "whatsapp", to: BIZ, text: nudgeArgs.text, success: true });
+    expect((await envoy.status()).open[0]!.helperReplies).toBe(0);
+    expect((await envoy.dashboardView()).open[0]!.nudges).toBe(1);
+  });
+
+  it("tells the envoy about the nudge on its next turn", async () => {
+    await startedAndWaited();
+    await envoy.nudge(nudgeArgs, OWNER_CALL);
+    const context = envoy.helperContextFor({ agentId: "envoy", channel: "whatsapp", senderId: BIZ });
+    expect(context).toContain(nudgeArgs.text);
+  });
+
+  it("refuses a caller who is not the owner, and sends nothing", async () => {
+    await startedAndWaited();
+    await expect(envoy.nudge(nudgeArgs, { senderIsOwner: false })).rejects.toThrow(/owner/i);
+    await expect(envoy.nudge(nudgeArgs, {})).rejects.toThrow(/owner/i);
+    expect(host.sent).toHaveLength(1);
+  });
+
+  it("refuses when there is no open chat for the number", async () => {
+    await expect(envoy.nudge(nudgeArgs, OWNER_CALL)).rejects.toThrow(/no open envoy chat/i);
+    expect(host.sent).toEqual([]);
+  });
+
+  it("refuses a short approval quote", async () => {
+    await startedAndWaited();
+    await expect(envoy.nudge({ ...nudgeArgs, approved: "ok" }, OWNER_CALL)).rejects.toThrow(/approval/i);
+    expect(host.sent).toHaveLength(1);
+  });
+
+  it("refuses when the business has already sent a message", async () => {
+    await startedAndWaited(1);
+    await envoy.onInbound({ channel: "whatsapp", from: BIZ, text: "¿Quién habla?" });
+    host.advance(5 * 60);
+    await expect(envoy.nudge(nudgeArgs, OWNER_CALL)).rejects.toThrow(/already replied/i);
+    expect(host.sent).toHaveLength(1);
+  });
+
+  it("refuses a second nudge", async () => {
+    await startedAndWaited();
+    await envoy.nudge(nudgeArgs, OWNER_CALL);
+    host.advance(10 * 60);
+    await expect(envoy.nudge(nudgeArgs, OWNER_CALL)).rejects.toThrow(/limit/i);
+    expect(host.sent).toHaveLength(2);
+  });
+
+  it("lets only one of two nudges sent at the same moment through", async () => {
+    await startedAndWaited();
+    const results = await Promise.allSettled([envoy.nudge(nudgeArgs, OWNER_CALL), envoy.nudge(nudgeArgs, OWNER_CALL)]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(host.sent).toHaveLength(2);
+  });
+
+  it("refuses a nudge too soon after the first message", async () => {
+    await startedAndWaited(3);
+    await expect(envoy.nudge(nudgeArgs, OWNER_CALL)).rejects.toThrow(/too soon/i);
+    expect(host.sent).toHaveLength(1);
+  });
+
+  it("keeps the chat open and frees the nudge when the send fails", async () => {
+    await startedAndWaited();
+    host.sendResult = { ok: false, error: "offline" };
+    await expect(envoy.nudge(nudgeArgs, OWNER_CALL)).rejects.toThrow(/not sent \(offline\).*stays open/i);
+    const open = (await envoy.status()).open[0]!;
+    expect(open.nudges).toEqual([]);
+    host.sendResult = { ok: true };
+    await expect(envoy.nudge(nudgeArgs, OWNER_CALL)).resolves.toBeDefined();
+  });
+
+  it("does not keep a chat with no reply open longer: it closes 72 hours after the first message", async () => {
+    await startedAndWaited(70);
+    await envoy.nudge(nudgeArgs, OWNER_CALL);
+    host.advance(2 * 60 + 1);
+    await envoy.tick();
+    expect((await envoy.status()).open).toEqual([]);
+    expect(host.woken.at(-1)).toMatch(/no reply in 72 hours/);
+  });
+});

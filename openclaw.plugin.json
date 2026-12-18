@@ -8,6 +8,7 @@
   "contracts": {
     "tools": [
       "envoy_start",
+      "envoy_nudge",
       "envoy_status",
       "envoy_result",
       "envoy_stop",
@@ -16,6 +17,9 @@
   },
   "toolMetadata": {
     "envoy_start": {
+      "optional": true
+    },
+    "envoy_nudge": {
       "optional": true
     },
     "envoy_status": {
@@ -134,6 +138,18 @@
         "minimum": 1,
         "default": 50,
         "description": "Closed chats kept for envoy_result and the dashboard."
+      },
+      "maxNudges": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 1,
+        "description": "Follow-up messages (envoy_nudge) the owner may send into a chat with no reply yet. 0 turns nudges off."
+      },
+      "minNudgeGapHours": {
+        "type": "integer",
+        "minimum": 1,
+        "default": 4,
+        "description": "A follow-up waits at least this many hours after the last message Envoy sent."
       },
       "numberForms": {
         "type": "array",
@@ -266,6 +282,14 @@
     },
     "maxClosedChats": {
       "label": "Closed chats kept",
+      "advanced": true
+    },
+    "maxNudges": {
+      "label": "Follow-ups per chat",
+      "advanced": true
+    },
+    "minNudgeGapHours": {
+      "label": "Wait before a follow-up (hours)",
       "advanced": true
     },
     "minApprovalChars": {

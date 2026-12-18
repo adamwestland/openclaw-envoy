@@ -7,7 +7,7 @@ import { normalizeNumber } from "./phone.js";
 
 type AnyConfig = Record<string, any>;
 
-export const ENVOY_TOOLS = ["envoy_start", "envoy_status", "envoy_result", "envoy_stop", "envoy_widget"];
+export const ENVOY_TOOLS = ["envoy_start", "envoy_nudge", "envoy_status", "envoy_result", "envoy_stop", "envoy_widget"];
 
 /** Tool groups the helper agent never gets. It only talks to the business. */
 export const HELPER_DENY = ["group:runtime", "group:fs", "group:web", "group:sessions", "message", "cron", "gateway"];

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { planSetup } from "../src/setup.js";
 
 const OWNER = "+14165550100";
-const TOOLS = ["envoy_start", "envoy_status", "envoy_result", "envoy_stop", "envoy_widget"];
+const TOOLS = ["envoy_start", "envoy_nudge", "envoy_status", "envoy_result", "envoy_stop", "envoy_widget"];
 
 function cfg(): any {
   return {

@@ -197,7 +197,7 @@ describe("parseSettings", () => {
 });
 
 describe("registerEnvoy", () => {
-  it("registers the four tools as optional, plus the hooks and the timer service", () => {
+  it("registers the tools as optional, plus the hooks and the timer service", () => {
     const f = fakeApi();
     registerEnvoy(f.api, fakeDeps());
     expect(f.tools.map((t) => t.opts.name).sort()).toEqual([...TOOL_NAMES].sort());
@@ -215,6 +215,32 @@ describe("registerEnvoy", () => {
     const start = tool(f, "envoy_start", { agentId: "main", senderIsOwner: true });
     expect(start.description).toMatch(/show the owner the exact first message/i);
     expect(start.description).toMatch(/request to use Envoy is not the yes/i);
+  });
+
+  it("tells the agent to show the exact follow-up text and wait for the owner's yes to it", () => {
+    const f = fakeApi();
+    registerEnvoy(f.api, fakeDeps());
+    const nudge = tool(f, "envoy_nudge", { agentId: "main", senderIsOwner: true });
+    expect(nudge.description).toMatch(/show the owner the exact follow-up text/i);
+    expect(nudge.description).toMatch(/request to nudge or follow up is not the yes/i);
+    expect(nudge.description).toMatch(/At most 1 per chat, at least 4 hours/);
+    expect(nudge.description).toMatch(/still closes 72 hours after the first message/);
+  });
+
+  it("refuses envoy_nudge from a turn that is not the owner's, and too soon from the owner", async () => {
+    const f = fakeApi();
+    const deps = fakeDeps();
+    registerEnvoy(f.api, deps);
+    await ready(f);
+    await tool(f, "envoy_start").execute("id", startParams);
+    const nudgeParams = { number: BIZ, text: "Hola de nuevo.", approved: "Owner on WhatsApp: 'yes send the follow-up'" };
+    const stranger = await tool(f, "envoy_nudge", { agentId: "main", senderIsOwner: false }).execute("id", nudgeParams);
+    expect(stranger.content[0].text).toMatch(/^Refused: only the owner/);
+    const owner = await tool(f, "envoy_nudge").execute("id", nudgeParams);
+    expect(owner.content[0].text).toMatch(/too soon/i);
+    expect(deps.sent).toHaveLength(1);
+    const status = await tool(f, "envoy_status").execute("id", {});
+    expect(status.content[0].text).toMatch(/0 follow-ups \(nudges\)/);
   });
 
   it("never gives the tools to the helper agent", () => {
@@ -417,6 +443,12 @@ describe("hooks pass the account", () => {
     await f.hooks.message_received({ from: BIZ, content: "other account" }, { channelId: "whatsapp", accountId: "work" });
     const res = await tool(f, "envoy_result").execute("id", { number: BIZ });
     expect(res.content[0].text).not.toContain("other account");
+  });
+
+  it("takes the nudge limits, and maxNudges 0 turns nudges off", () => {
+    expect(parseSettings({ ownerNumbers: [OWNER] }).limits).toMatchObject({ maxNudges: 1, minNudgeGapHours: 4 });
+    expect(parseSettings({ ownerNumbers: [OWNER], maxNudges: 0, minNudgeGapHours: 8 }).limits).toMatchObject({ maxNudges: 0, minNudgeGapHours: 8 });
+    expect(parseSettings({ ownerNumbers: [OWNER], maxNudges: -1 }).limits.maxNudges).toBe(1);
   });
 
   it("accepts the new limits in config", () => {

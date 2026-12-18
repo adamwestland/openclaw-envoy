@@ -2,7 +2,9 @@
  * Envoy core. Talks to OpenClaw only through the Host interface, so it can be tested with a fake host.
  */
 import {
+  checkNudge,
   DEFAULT_LIMITS,
+  dropNudge,
   dueActions,
   findChat,
   limitReached,
@@ -10,6 +12,7 @@ import {
   openChats,
   recordInbound,
   recordOutbound,
+  reserveNudge,
   startChat,
   stopChat,
   type Chat,
@@ -67,8 +70,11 @@ export type DashboardChat = {
   theirMessages: number;
   envoyReplies: number;
   maxEnvoyReplies: number;
+  nudges: number;
   messages: { from: "envoy" | "them"; at: string; text: string }[];
 };
+
+export type NudgeArgs = { number: string; text: string; approved: string };
 
 export type StartArgs = {
   number: string;
@@ -240,6 +246,47 @@ export class Envoy {
     return findChat(this.current(), number, { rules: this.rules, includeClosed: true })!;
   }
 
+  /**
+   * Sends one owner-approved follow-up into an open chat where they have not replied. The nudge is saved on the
+   * chat before the send (inside lifecycle), so two calls can never both pass the limit. It does not restart the
+   * no-reply window: a chat with no reply still closes noReplyHours after the first message.
+   */
+  async nudge(args: NudgeArgs, caller: Caller): Promise<Chat> {
+    await this.refresh();
+    this.requireOwner(caller);
+    const number = normalizeNumber(args.number);
+    const input = { number, text: args.text ?? "", approved: args.approved ?? "" };
+
+    const reserved = await this.lifecycle(async () => {
+      // Check against the latest state, then save the nudge against the state as it is now.
+      const { key } = checkNudge(this.current(), input, this.limits, this.host.now(), this.rules);
+      await this.update((s) => reserveNudge(s, input, this.limits, this.host.now(), this.rules));
+      const nudge = this.current().chats[key]!.nudges!.at(-1)!;
+      return { key, at: nudge.at, text: nudge.text };
+    });
+
+    // A stop or their reply between the save and the send must win: check the state again before sending.
+    await this.refresh();
+    const chat = this.current().chats[reserved.key];
+    const refuse = async (why: string): Promise<never> => {
+      await this.lifecycle(async () => {
+        await this.update((s) => dropNudge(s, number, reserved.at, this.rules));
+      });
+      throw new Error(why);
+    };
+    if (chat?.status !== "open") return refuse("The chat was closed before the follow-up was sent.");
+    if (chat.messages.some((m) => m.from === "them")) return refuse("They replied before the follow-up was sent. Nothing was sent.");
+
+    this.expectEcho(reserved.key, reserved.text);
+    const sent = await this.host.send({ channel: CHANNEL, accountId: chat.accountId, to: number, text: reserved.text });
+    if (!sent.ok) {
+      this.consumeEcho(reserved.key, reserved.text);
+      return refuse(`The follow-up was not sent (${sent.error ?? "unknown error"}). The chat stays open.`);
+    }
+    await this.update((s) => recordOutbound(s, number, reserved.text, this.host.now(), { nudgeAt: reserved.at }, this.limits));
+    return findChat(this.current(), number, { rules: this.rules, includeClosed: true })!;
+  }
+
   private expectEcho(key: string, text: string) {
     this.pendingEcho.set(key, [...(this.pendingEcho.get(key) ?? []), text]);
   }
@@ -274,6 +321,7 @@ export class Envoy {
       theirMessages: c.messages.filter((m) => m.from === "them").length,
       envoyReplies: c.helperReplies,
       maxEnvoyReplies: this.limits.maxHelperReplies,
+      nudges: (c.nudges ?? []).filter((n) => n.sent).length,
       messages: c.messages.slice(-20).map((m) => ({ from: m.from, at: m.at, text: m.text })),
     });
     const closed = [...Object.values(state.chats).filter((c) => c.status === "closed"), ...state.closed]

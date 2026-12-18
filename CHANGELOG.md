@@ -1,7 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.3.8 (2026-12-17)
 
+- New: `envoy_nudge` sends one follow-up message into an open chat where the business has not replied. Like the
+  first message, it is sent word for word and needs the owner's quoted yes to those exact words. It refuses when there
+  is no open chat for the number, when the business already sent any message, when the chat already has its
+  follow-up (`maxNudges`, default 1, 0 turns follow-ups off), or within `minNudgeGapHours` (default 4) of the last
+  message Envoy sent. Owner turns only.
+- A follow-up does not restart the no-reply window: a chat with no reply still closes `noReplyHours` (72) after the
+  first message. A follow-up does not count as an envoy reply.
+- The follow-up is saved on the chat before it is sent, so two follow-ups at the same moment cannot both pass the
+  limit. If the send fails, it is taken back and the chat stays open.
+- `envoy_status`, `envoy_result` and the dashboard data show follow-ups. The envoy is told about a follow-up on its
+  next turn.
+- Existing installs: run `openclaw envoy setup` again to give your main agent `envoy_nudge`.
 - Docs: SECURITY.md explains the `host-patch` install warning for `globalThis.*` (three shared maps under Envoy's
   own keys; nothing patched).
 
