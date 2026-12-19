@@ -80,7 +80,7 @@ the ninth digit). Envoy routes both forms, so a reply from either form arrives. 
 1. Install:
 
    ```bash
-   openclaw plugins install clawhub:openclaw-envoy
+   openclaw plugins install clawhub:@adamwestland/openclaw-envoy
    ```
 
 2. Set it up. Run this on the gateway host:
