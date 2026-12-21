@@ -180,6 +180,17 @@ export class Envoy {
     if (caller.senderIsOwner === false) throw new Error("Refused: only the owner can use Envoy, and this turn is from someone else.");
   }
 
+  /**
+   * For reading and stopping chats (status, result, dashboard, widget, stop). Like assertCaller, but a turn with no
+   * sender is allowed even when it is marked not-owner: OpenClaw 2026.12.8 marks its own system turns (the closed
+   * and quiet notices) that way. Stopping only removes access. A turn from a known sender who is not an owner is
+   * still refused. Start and nudge stay owner-only.
+   */
+  assertOwnerOrSystem(caller: Caller): void {
+    if (caller.senderIsOwner === true || !caller.senderId) return;
+    this.assertCaller(caller);
+  }
+
   private route(chat: Pick<Chat, "forms" | "accountId">): ChatRoute {
     return { channel: CHANNEL, accountId: chat.accountId, agentId: this.settings.helperAgentId, forms: chat.forms };
   }
@@ -301,14 +312,14 @@ export class Envoy {
 
   async status(caller: Caller = {}): Promise<{ open: Chat[] }> {
     await this.refresh();
-    this.assertCaller(caller);
+    this.assertOwnerOrSystem(caller);
     return { open: openChats(this.current()) };
   }
 
   /** What the dashboard widget shows. Leaves out the brief and the approval quote. */
   async dashboardView(caller: Caller = {}): Promise<{ open: DashboardChat[]; closed: DashboardChat[] }> {
     await this.refresh();
-    this.assertCaller(caller);
+    this.assertOwnerOrSystem(caller);
     const state = this.current();
     const view = (c: Chat): DashboardChat => ({
       number: c.number,
@@ -332,7 +343,7 @@ export class Envoy {
 
   async result(number: string, caller: Caller = {}): Promise<string> {
     await this.refresh();
-    this.assertCaller(caller);
+    this.assertOwnerOrSystem(caller);
     const chat = findChat(this.current(), normalizeNumber(number), { includeClosed: true, rules: this.rules });
     if (!chat) throw new Error(`No envoy chat with ${number}.`);
     return resultForOwner(chat);
@@ -341,7 +352,7 @@ export class Envoy {
   /** The owner, or a turn with no sender (a timer wake-up), may stop a chat. */
   async stop(number: string, caller: Caller = {}): Promise<Chat> {
     await this.refresh();
-    this.assertCaller(caller);
+    this.assertOwnerOrSystem(caller);
     return this.lifecycle(async () => {
       const chat = findChat(this.current(), normalizeNumber(number), { rules: this.rules });
       if (!chat) throw new Error(`No open envoy chat with ${number}.`);

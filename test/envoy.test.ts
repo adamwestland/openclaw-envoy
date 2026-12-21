@@ -371,6 +371,24 @@ describe("caller checks on every operation (ClawScan MCP07, caller authorization
     await expect(envoy.result("+447700900123", STRANGER)).rejects.toThrow(/owner/i);
   });
 
+  it("lets a system turn with no sender read chats even when it is marked not-owner (OpenClaw 12.8 wake turn, nell 2026-12-20)", async () => {
+    const SYSTEM_TURN = { senderIsOwner: false };
+    await expect(envoy.status(SYSTEM_TURN)).resolves.toBeDefined();
+    await expect(envoy.result(BIZ, SYSTEM_TURN)).resolves.toContain("lab tests");
+    await expect(envoy.dashboardView(SYSTEM_TURN)).resolves.toBeDefined();
+  });
+
+  it("still refuses start on a system turn marked not-owner", async () => {
+    const SYSTEM_TURN = { senderIsOwner: false };
+    await expect(envoy.start({ ...startArgs, number: "+525512340000" }, SYSTEM_TURN)).rejects.toThrow(/owner/i);
+    expect((await envoy.status(OWNER_CALL)).open).toHaveLength(1);
+  });
+
+  it("lets a system turn marked not-owner stop a chat, as the quiet notice asks (Adam, 2026-12-20)", async () => {
+    await expect(envoy.stop(BIZ, { senderIsOwner: false })).resolves.toBeDefined();
+    expect((await envoy.status(OWNER_CALL)).open).toHaveLength(0);
+  });
+
   it("allows the owner, and a turn with no sender (a timer wake-up)", async () => {
     await expect(envoy.status(OWNER_CALL)).resolves.toBeDefined();
     await expect(envoy.result(BIZ, WAKE_TURN)).resolves.toContain("lab tests");

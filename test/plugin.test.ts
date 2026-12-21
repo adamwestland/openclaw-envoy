@@ -424,6 +424,18 @@ describe("tools pass the trusted caller to every operation", () => {
     expect(f.config).toEqual(before);
   });
 
+  it("lets a system turn marked not-owner with no sender read and stop chats (OpenClaw 12.8, nell 2026-12-20)", async () => {
+    const f = fakeApi();
+    registerEnvoy(f.api, fakeDeps());
+    await ready(f);
+    await tool(f, "envoy_start").execute("id", startParams);
+    const system = { agentId: "main", senderIsOwner: false };
+    expect((await tool(f, "envoy_result", system).execute("id", { number: BIZ })).content[0].text).toContain("lab tests");
+    expect((await tool(f, "envoy_status", system).execute("id", {})).content[0].text).not.toMatch(/refused/i);
+    expect((await tool(f, "envoy_widget", system).execute("id", {})).content[0].text).not.toMatch(/refused/i);
+    expect((await tool(f, "envoy_stop", system).execute("id", { number: BIZ })).content[0].text).toMatch(/stopped/i);
+  });
+
   it("lets a turn with no sender (a timer wake-up) read and stop chats", async () => {
     const f = fakeApi();
     registerEnvoy(f.api, fakeDeps());

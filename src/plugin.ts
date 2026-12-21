@@ -247,7 +247,7 @@ export function registerEnvoy(api: any, deps: PluginDeps): void {
   });
 
   registerTool("envoy_widget", "Get the Envoy dashboard widget and how to pin it.", Type.Object({}), async (e, _params, ctx) => {
-    e.assertCaller(ctx.caller);
+    e.assertOwnerOrSystem(ctx.caller);
     const widgetCode = readFileSync(new URL("../templates/dashboard-widget.html", import.meta.url), "utf8");
     return text(
       [

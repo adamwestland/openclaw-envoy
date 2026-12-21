@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.9 (2026-12-20)
+
+- Fix: on OpenClaw 2026.12.8, the main agent could not read a chat after a closed or quiet notice. OpenClaw marks
+  those automatic turns as not from the owner, with no sender, and Envoy refused them. `envoy_status`,
+  `envoy_result`, `envoy_stop` and the dashboard now allow a turn with no sender, so the main agent can read a chat
+  and stop it as the quiet notice asks. Stopping only removes access. A turn from a known sender who is not an owner
+  is still refused. `envoy_start` and `envoy_nudge` stay owner-only.
+- The closed and quiet notices now give the outcome: how many messages they sent, and their last message cut to one
+  line and marked as untrusted data. When they sent nothing, the notice says there is nothing to read.
+
 ## 0.3.8 (2026-12-17)
 
 - New: `envoy_nudge` sends one follow-up message into an open chat where the business has not replied. Like the
